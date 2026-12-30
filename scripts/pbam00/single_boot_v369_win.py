@@ -15,7 +15,7 @@ if not __debug__ or sys.argv[3:] != ['--attended']:
 image = (R / sys.argv[1]).resolve()
 tag = sys.argv[2]
 assert image.is_relative_to(R / 'out' / 'test-logs') and image.name == 'sec-uefi-boot.img'
-previous = {'v369': 'v368', 'v370': 'v369', 'v371': 'v370', 'v372': 'v371', 'v373': 'v372', 'v374': 'v373'}[tag]
+previous = {'v369': 'v368', 'v370': 'v369', 'v371': 'v370', 'v372': 'v371', 'v373': 'v372', 'v374': 'v373', 'v375': 'v373'}[tag]
 usb_log = R / 'out' / 'live' / f'{tag}-usb-serial.log'
 assert not any(p.exists() for p in (usb_log, usb_log.with_suffix('.cmd'), usb_log.with_suffix('.events')))
 
@@ -33,6 +33,8 @@ traced = {
              'bcf885c49514a8380a5da13261d6af8d33298e98ca7433de33589fcc26c88eee'),
     'v374': ('62c046c90c04751da32fcee17e5d17c55efc34920efbaf3916039a16943b545d',
              '69dc0c73fb29b3277cf178adce542cb64a2e3d93222fbe0494c2a6aec2d6c962'),
+    'v375': ('96432fddd7ca63ddf79382bb4fd9d3b32783c04e9497d86f9331b9368f58011b',
+             '5e86ff20e647085cf5ae31cc150648d191bbf554b60d595f8cd053e2f00cd58a'),
 }
 if tag in traced:
     assert (audit['boot_sha256'], audit['kernel_sha256']) == traced[tag]
@@ -226,7 +228,8 @@ finally:
     (D / 'summary.json').write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding='utf-8')
     print('OUTCOME=' + outcome, flush=True)
     rel_d = str(D.relative_to(R)).replace('\\', '/')
-    msg = f'[真机 b658f72c] {tag} IOMFB 60Hz VBL(slot5/sel72/73/registerNotificationPort)+触控UI响应实测 — {outcome}；证据 {rel_d}；无分区回读、无相机、未访问其他设备。'
+    purpose = 'SEC状态恢复/只读扫描状态+真实触摸UI响应' if tag == 'v375' else 'IOMFB 60Hz VBL(slot5/sel72/73/registerNotificationPort)+触控UI响应'
+    msg = f'[真机 b658f72c] {tag} {purpose}实测 — {outcome}；证据 {rel_d}；无分区回读、无相机、未访问其他设备。'
     subprocess.run(['wsl', '-d', 'Ubuntu-22.04', '--', 'python3', '/mnt/c/Users/Dev裴月笙/Documents/ChatGPT/OPPOA5iOS/UniXNU-pbam00/scripts/report.py', msg], check=False, creationflags=NO_WIN)
 
 if 'error' in summary:

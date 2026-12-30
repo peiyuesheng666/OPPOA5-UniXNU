@@ -59,7 +59,7 @@ class MonitorTests(unittest.TestCase):
         self.stop[0] = True  # Exercise setup without transmitting anything.
         with patch.object(monitor, 'find_pbam_com_port', return_value='COM29'), \
                 patch.object(monitor, 'TouchCapture') as capture:
-            for tag, native in [('v371', False), ('v372', True), ('v373', True), ('v374', True)]:
+            for tag, native in [('v371', False), ('v372', True), ('v373', True), ('v374', True), ('v375', True)]:
                 capture.reset_mock()
                 log = self.log.with_name(f'{tag}-usb-serial.log')
                 monitor.capture_serial('COM29', log, self.stop, v370_trace=True)
