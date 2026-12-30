@@ -146,7 +146,7 @@ def capture_serial(port: str, log_path: Path, stop_flag: list[bool], send_cmd: s
         sent_status = False
         t0 = time.monotonic()
         events = SerialEvents()
-        native_edge = log_path.name in ('v372-usb-serial.log', 'v373-usb-serial.log')
+        native_edge = log_path.name in ('v372-usb-serial.log', 'v373-usb-serial.log', 'v374-usb-serial.log')
         capture = TouchCapture(native_edge=native_edge) if v370_trace else None
         with log_path.open("ab") as lf, log_path.with_suffix('.events').open('a', encoding='utf-8') as ef:
             events.offset = lf.tell()
