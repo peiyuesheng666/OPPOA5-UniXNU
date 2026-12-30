@@ -82,7 +82,7 @@ route streams or submit commands. `cpu_prepared=1 execution=unverified` means
 exactly that. Firmware must later be placed into the candidate's Data image by
 the authorized local deployment workflow, with the stated ownership/mode;
 this feature does not itself deploy files or alter the existing v375 candidate.
-It is object-compiled and host-tested, **not linked or executed on the phone**.
+It is object-compiled and host-tested. The raw PBAM00 XNU kernel also links with no undefined symbols; debug-symbol generation warnings were retained. It has **not** been prelinked into a new iOS candidate, packaged, deployed or executed on the phone.
 
 Host tests use production loader/command code with vnode and IOKit mocks and
 OpenSSL SHA256 (requires host OpenSSL headers/library):
