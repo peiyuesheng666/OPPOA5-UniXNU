@@ -7,6 +7,8 @@ import shutil
 import subprocess
 import tempfile
 
+from sync_core import plan_core_updates
+
 ROOT = Path(__file__).resolve().parents[2]
 OVERLAY = ROOT / 'drivers/pbam00'
 
@@ -35,10 +37,13 @@ def sync_sources(target, apply=False):
         pairs.append((source, dest))
     if not pairs:
         raise ValueError('No tracked PBAM00 driver files found')
+    core_updates = plan_core_updates(target)
     # Validate every path before making any changes. --apply is explicit because
     # it replaces these board files; it never edits the immutable v369 patch.
     different = [(src, dst) for src, dst in pairs
                  if not dst.is_file() or src.read_bytes() != dst.read_bytes()]
+    if core_updates and not apply:
+        raise ValueError("Current core differs; review local edits, then run sync_sources.py --apply TARGET")
     for source, dest in different:
         print(f'{"APPLY" if apply else "MISMATCH"} {dest.relative_to(target)}', flush=True)
         if apply:
@@ -52,12 +57,25 @@ def sync_sources(target, apply=False):
             finally:
                 if os.path.exists(temporary):
                     os.unlink(temporary)
+    for dest, data in core_updates:
+        print(f'APPLY_CORE {dest.relative_to(target)}', flush=True)
+        fd, temporary = tempfile.mkstemp(prefix='.pbam-core-', dir=dest.parent)
+        try:
+            with os.fdopen(fd, 'wb') as output:
+                output.write(data)
+            shutil.copymode(dest, temporary)
+            os.replace(temporary, dest)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
+    if plan_core_updates(target):
+        raise ValueError('Core overlay verification failed')
     if different and not apply:
         raise ValueError('Current drivers differ; review local edits, then run sync_sources.py --apply TARGET')
     for source, dest in pairs:
         if source.read_bytes() != dest.read_bytes():
             raise ValueError(f'Overlay verification failed: {dest}')
-    print(f'CURRENT_PBAM00_SOURCES_OK files={len(pairs)} updated={len(different) if apply else 0}')
+    print(f'CURRENT_PBAM00_SOURCES_OK files={len(pairs)} updated={len(different) if apply else 0} core_updated={len(core_updates)}')
 
 
 def main():
