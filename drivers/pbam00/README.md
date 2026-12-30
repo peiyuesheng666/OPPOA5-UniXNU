@@ -89,15 +89,15 @@ separate Data filesystem at `/private/var`, preferring its existing persistent
 eMMC-backed contents. Copying files to a Recovery directory or changing only
 the embedded fallback Data image does not establish that these paths exist in
 XNU. The explicit console upload below installs through the mounted filesystem;
-it has not yet been packaged or run on the phone.
+it is included in the offline-audited v377 candidate, but has not run on the phone.
 
 The implementation is object-compiled, host-tested and linked into the raw
 PBAM00 XNU kernel without undefined symbols; debug-symbol generation warnings
-were retained. It is also prelinked and packaged in v376. Local extraction of
-the final boot candidate verified its kernel identity, 65 resident spans,
-diagnostic flags, six fixed GPU strings and two 64-byte executable function
-prefixes. These checks do not prove complete function equivalence or runtime
-behavior. **v376 has not been flashed or executed on the phone**; v373 remains
+were retained. The latest upload and loader code is also prelinked and packaged in v377.
+Local extraction of the final boot candidate verified its kernel identity,
+65 resident spans, diagnostic flags, seven fixed GPU strings and five 64-byte
+executable function prefixes. These checks do not prove complete function equivalence or runtime
+behavior. **v374 through v377 have not been flashed or executed on the phone**; v373 remains
 the last phone-tested version. Missing firmware is expected to make `gpu stage`
 reject its input. Neither GPU execution nor real-finger touch acceptance is
 verified.
@@ -116,7 +116,7 @@ retry before allocation, retained ownership, and all five allocation/prepare/
 cache-flush failure points. It cannot establish real XNU allocation, USB timing,
 GPU power, SMMU translation, command execution or hardware 3D.
 
-### Explicit ordinary-microcode installation (source after v376)
+### Explicit ordinary-microcode installation (v377 candidate)
 
 The sole USB kernel thread now handles these opt-in commands:
 
@@ -163,6 +163,10 @@ PBAM_ADRENO_LOCAL_FIRMWARE="$PWD/out/adreno-firmware" \
   python3 tests/pbam00/test_gpu_firmware_upload.py
 ```
 
-The current upload code also compiles with the real PBAM00 ARM64 kernel flags.
-Host mocks and object compilation do not prove USB transfer, real filesystem
-writes, persistence, DMA allocation or GPU execution on the phone.
+The upload code compiles with the real PBAM00 ARM64 kernel flags and is included
+in the fully linked, prelinked, packaged and offline-audited v377 candidate.
+Its boot SHA256 is
+`492555807f6fd1fb635d326fb6cce9649d58aea9655897c7bd174386a49ab00c`.
+No firmware has been installed on the phone through this protocol. Host mocks
+and offline candidate checks do not prove USB transfer, real filesystem writes,
+persistence, DMA allocation or GPU execution on the phone.
