@@ -22,9 +22,9 @@ Key components:
 - `pexpert/arm/pbam00_irq/*`, `pexpert/pexpert/arm64/PBAM00.h`, `config/MASTER.arm64.pbam00` — SDM450 GICv2 / timer / 8× Cortex-A53 SMP configuration
 - `bsd/kern/pbam_*.h` — Early console, HFS/Data helpers, and SDHCI probe helpers
 
-`PbamAdrenoPageTables.h` builds isolated 39-bit / 4 KiB SMMUv2 stage-1 tables for GPU bootstrap buffers. Firmware mappings are read-only; ring/result mappings may be writable; all leaves are execute-never and use MAIR index 0 = normal noncacheable. Range failures are atomic and table storage cannot be mapped as a device buffer. The supplied table memory must be pinned and physically contiguous. The owner must still verify hardware capabilities, clean caches, configure TCR/TCR2 and the nonsecure context, route streams and synchronize TLBs. No current boot path invokes this builder or enables a GPU; host synthetic walks do not establish hardware translation or rendering.
+`PbamAdrenoPageTables.h` builds isolated 39-bit / 4 KiB SMMUv2 stage-1 tables for GPU bootstrap buffers. Firmware mappings are read-only; ring/result mappings may be writable; all leaves are execute-never and use MAIR index 0 = normal noncacheable. Range failures are atomic and table storage cannot be mapped as a device buffer. The supplied table memory must be pinned and physically contiguous. The owner must still verify hardware capabilities, clean caches, configure TCR/TCR2 and the nonsecure context, route streams and synchronize TLBs. The explicit `gpu stage` console command can invoke this builder for CPU-only preparation, but no current boot path enables a GPU; host synthetic walks do not establish hardware translation or rendering.
 
-`PbamAdrenoDma.h` prepares small, pinned, physically contiguous bootstrap buffers with the actual XNU `IOBufferMemoryDescriptor` API, without a system mapper. It strips ordinary PM4/PFP file headers, builds isolated RO firmware / RW ring and result mappings, flushes CPU writes, and publishes addresses only after all steps succeed. Allocation, prepare, layout and cache-sync errors release all acquired descriptors. The owner must stop GPU DMA and retire its SMMU context before destruction. This helper is not invoked by a current boot path; it does not power the GPU, authenticate ZAP firmware, enable an SMMU, submit commands or provide ongoing CPU/GPU buffer ownership synchronization.
+`PbamAdrenoDma.h` prepares small, pinned, physically contiguous bootstrap buffers with the actual XNU `IOBufferMemoryDescriptor` API, without a system mapper. It strips ordinary PM4/PFP file headers, builds isolated RO firmware / RW ring and result mappings, flushes CPU writes, and publishes addresses only after all steps succeed. Allocation, prepare, layout and cache-sync errors release all acquired descriptors. The owner must stop GPU DMA and retire its SMMU context before destruction. This helper is invoked only by the explicit `gpu stage` console command, not automatically at boot; it does not power the GPU, authenticate ZAP firmware, enable an SMMU, submit commands or provide ongoing CPU/GPU buffer ownership synchronization.
 
 Host-only fault injection (the fixture headers must never enter a kernel build):
 
@@ -44,7 +44,7 @@ python3 scripts/pbam00/stage_adreno_firmware.py \
   --source /path/to/local/vendor/proprietary/firmware
 ```
 
-The default destination is ignored `out/adreno-firmware`. All seven ordinary/ZAP files must match the pinned inventory before output is created; an existing differing output is never overwritten. Inputs remain unmodified, including ZAP metadata, segment and ELF files. Inventory hashes identify these local copies and do not authenticate them. This is a local input-preparation step only: no boot path consumes this directory yet, and original PAS13 authentication, power/clock control, owned nonsecure SMMU context setup and command execution remain required.
+The default destination is ignored `out/adreno-firmware`. All seven ordinary/ZAP files must match the pinned inventory before output is created; an existing differing output is never overwritten. Inputs remain unmodified, including ZAP metadata, segment and ELF files. Inventory hashes identify these local copies and do not authenticate them. This is a local input-preparation step only: the host directory is not automatically deployed or consumed by a boot image. Original PAS13 authentication, power/clock control, owned nonsecure SMMU context setup and command execution remain required.
 
 The USB debug console `gpu` command reads only the GCC graphics page
 `0x01859000..0x01859fff`: the two GDSCs, six clock branch registers, and graphics
@@ -55,3 +55,45 @@ its output does not prove execution or a working renderer. The board's live
 clock provider is `qcom,gcc-gfx-sdm450`; its voltage/frequency settings must not
 be inferred from the base MSM8953 table. This addition is awaiting inclusion
 in a future candidate and an attended XNU phone test; v375 is unchanged.
+
+### Explicit CPU-only staging from the XNU console
+
+`gpu stage` loads only `/private/var/firmware/adreno/a530_pm4.fw` and
+`a530_pfp.fw`, using `PbamAdrenoFirmwareFile.h`. Each must be a regular,
+root-owned, single-link, exactly 0600 file, with the inventoried byte length and
+SHA256 from the local input staging script. The last path component is opened
+with `VNODE_LOOKUP_NOFOLLOW`; XNU 8792 does **not** provide an all-components
+NOFOLLOW flag, so this is not a claim of parent-directory confinement. File
+contents are checked after reading, and a short read or close error fails the
+load. These pins identify ordinary microcode, **not** a ZAP signature verdict.
+
+Only after both files pass does the command call the real bootstrap allocator,
+constrained below 4 GiB, and retain successful buffers for the kernel lifetime.
+The same USB kernel thread is the sole owner. A repeated command reports the
+retained state without rereading files or allocating again. A missing/unusable
+input may be corrected and retried; an attempted DMA allocation failure is
+terminal until reboot. No release/reset command is provided because a future
+hardware owner must first establish GPU/SMMU retirement. Temporary file buffers
+are always freed. Disk reads/allocations are sleepable and may temporarily delay
+this polled USB console; the command is opt-in, not an IRQ/boot callback.
+
+This path does not access GPU/SMMU MMIO, change power/clocks, authenticate ZAP,
+route streams or submit commands. `cpu_prepared=1 execution=unverified` means
+exactly that. Firmware must later be placed into the candidate's Data image by
+the authorized local deployment workflow, with the stated ownership/mode;
+this feature does not itself deploy files or alter the existing v375 candidate.
+It is object-compiled and host-tested, **not linked or executed on the phone**.
+
+Host tests use production loader/command code with vnode and IOKit mocks and
+OpenSSL SHA256 (requires host OpenSSL headers/library):
+
+```bash
+python3 tests/pbam00/test_gpu_stage.py  # rejection cases; no private inputs
+PBAM_ADRENO_LOCAL_FIRMWARE="$PWD/out/adreno-firmware" \
+  python3 tests/pbam00/test_gpu_stage.py
+```
+
+The local-input run additionally tests successful staging, 4/16 KiB host pages,
+retry before allocation, retained ownership, and all five allocation/prepare/
+cache-flush failure points. It cannot establish real XNU allocation, USB timing,
+GPU power, SMMU translation, command execution or hardware 3D.

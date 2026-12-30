@@ -8,6 +8,11 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "PbamSerialTx.h"
+#include "PbamAdrenoDma.h"
+#include "PbamAdrenoFirmwareFile.h"
+
+// Same placement-new declaration used by XNU libkern safe_allocation.h.
+void *operator new(size_t, void *) noexcept;
 
 extern "C" vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
 extern "C" vm_size_t ml_nofault_copy(vm_offset_t virtsrc, vm_offset_t virtdst, vm_size_t size);
@@ -602,6 +607,37 @@ static void emit_fb(void) {
     pbam_mfb_dump_calls();
 }
 
+// Single owner: the USB kernel thread. Storage and successful DMA allocations
+// live until reboot; there is intentionally no release/reset command. A future
+// hardware owner must retire GPU/SMMU access before adding any destruction path.
+static void stage_gpu_memory(void) {
+    alignas(PbamAdrenoBootstrapMemory) static unsigned char storage[sizeof(PbamAdrenoBootstrapMemory)];
+    static PbamAdrenoBootstrapMemory *memory = nullptr;
+    if (memory) {
+        pbam_usb_puts(memory->staged() ?
+            "[GPU-STAGE] retained cpu_prepared=1 execution=unverified\n" :
+            "[GPU-STAGE] previous DMA attempt failed; reboot required; execution=unverified\n");
+        return;
+    }
+    PbamAdrenoFirmwareFile pm4, pfp;
+    int error = pm4.load(PbamAdrenoFirmwareFile::Kind::Pm4);
+    const char *name = "pm4";
+    if (!error) { name = "pfp"; error = pfp.load(PbamAdrenoFirmwareFile::Kind::Pfp); }
+    char line[192];
+    if (error) {
+        snprintf(line, sizeof(line), "[GPU-STAGE] input=%s errno=%d cpu_prepared=0 execution=unverified\n", name, error);
+        pbam_usb_puts(line);
+        return;  // Missing/unusable disk inputs may be corrected before retry.
+    }
+    memory = new (storage) PbamAdrenoBootstrapMemory;
+    // Constrain allocations below 4 GiB; this does not assert SMMU capability.
+    const IOReturn result = memory->stage(pm4.data(), pm4.size(), pfp.data(), pfp.size(), 32u);
+    snprintf(line, sizeof(line), "[GPU-STAGE] rc=0x%08x cpu_prepared=%u root=0x%llx pm4_words=%u pfp_words=%u execution=unverified\n",
+        static_cast<unsigned>(result), memory->staged() ? 1u : 0u,
+        static_cast<unsigned long long>(memory->rootPhysical()), memory->pm4Words(), memory->pfpWords());
+    pbam_usb_puts(line);
+}
+
 // Read the GCC graphics page only. GPU and SMMU register
 // accesses need separately established power, clocks and ownership; this command
 // does not enable them, authenticate ZAP, or submit work.
@@ -681,6 +717,7 @@ static void handle_cmd(char *cmd) {
             "  hid                   - deep IOHID dev/iface/drv/elements dump\n"
             "  fb                    - report swap/blit, VBL and IPC counters only\n"
             "  gpu                   - read GCC graphics power/clock state only\n"
+            "  gpu stage             - load pinned disk microcode and prepare CPU-owned DMA\n"
             "  tap [x y]             - inject touch tap (default 360 760)\n"
             "  swipe [x0 y0 x1 y1]   - inject 20-step touch swipe (default 360 1500 360 600)\n"
             "  tune [hex]            - get/set pbam_hid_tune (0x17 default, +0x20 evlog)\n"
@@ -703,7 +740,9 @@ static void handle_cmd(char *cmd) {
     } else if (str_eq(tok[0], "fb")) {
         emit_fb();
     } else if (str_eq(tok[0], "gpu")) {
-        emit_gpu_power();
+        if (nt == 1) emit_gpu_power();
+        else if (nt == 2 && str_eq(tok[1], "stage")) stage_gpu_memory();
+        else pbam_usb_puts("[ERR] usage: gpu [stage]\n");
     } else if (str_eq(tok[0], "tap")) {
         uint32_t x = 360u, y = 760u;
         if (nt >= 3) {
