@@ -47,6 +47,7 @@ volatile uint32_t pbam_usb_reboot_req = 0;
 
 // Telemetry imports
 extern "C" volatile uint32_t pbam_touch_mode;
+extern "C" void pbam_touch_bus_status(char *line, size_t capacity);
 extern "C" volatile uint32_t pbam_touch_ev;
 extern "C" volatile uint32_t pbam_touch_coords;
 extern "C" volatile uint32_t pbam_touch_x;
@@ -597,6 +598,10 @@ static void emit_status(const char *tag) {
         pbam_hid_reports, pbam_hid_disp, pbam_hid_edge, pbam_hid_err & 0xffffu,
         pbam_usb_stage, pbam_usb_ev, pbam_usb_tx);
     pbam_usb_puts(line);
+    if (g_touch_trace && pbam_touch_mode == 'G' && str_eq(tag, "PBAM00")) {
+        pbam_touch_bus_status(line, sizeof(line));
+        pbam_usb_puts(line);
+    }
 }
 
 static void emit_fb(void) {

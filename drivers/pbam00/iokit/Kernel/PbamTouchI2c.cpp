@@ -40,7 +40,17 @@ extern "C" volatile uint32_t pbam_touch_tid = 0;
 static volatile uint32_t g_pbam_touch_fw = 0;
 static volatile uint32_t g_pbam_touch_raw = 0;
 static volatile uint32_t g_pbam_touch_g65 = 1;
+static volatile uint32_t g_polls, g_irq_low, g_read_fail, g_empty;
+static volatile int g_last_read_error, g_clear_rc, g_sense_rc;
 static volatile int g_pbam_touch_started = 0;
+
+// Sample counters only: never drain the SEC FIFO from the console thread.
+extern "C" void pbam_touch_bus_status(char *line, size_t capacity) {
+    snprintf(line, capacity,
+        "[TPBUS] id=%06x boot=%02x clear=%d sense=%d polls=%u irq_low=%u gpio65=%u empty=%u fail=%u last_error=%d\n",
+        pbam_touch_id, pbam_touch_bs, g_clear_rc, g_sense_rc, g_polls,
+        g_irq_low, g_pbam_touch_g65, g_empty, g_read_fail, g_last_read_error);
+}
 
 static vm_offset_t g_gcc_va = 0;
 static vm_offset_t g_tlmm_va = 0;
@@ -494,11 +504,16 @@ static void pbam_touch_poll_thread(void *param __unused, wait_result_t wr __unus
         IOSleep(20);
         uint32_t g65 = mmio_read32(g_tlmm_va, GPIO65_IO) & 1u;
         g_pbam_touch_g65 = g65;
+        g_polls = g_polls + 1u;
         bool dirty = false;
         if (g65 == 0u) {
+            g_irq_low = g_irq_low + 1u;
             for (int pkt = 0; pkt < 8; pkt++) {
                 uint8_t ev[8] = {0};
-                if (pbam_touch_xfer(0x60u, ev, 8u) != 0) {
+                int rc = pbam_touch_xfer(0x60u, ev, 8u);
+                if (rc != 0) {
+                    g_last_read_error = rc;
+                    g_read_fail = g_read_fail + 1u;
                     break;
                 }
                 uint8_t nonzero = 0;
@@ -506,6 +521,7 @@ static void pbam_touch_poll_thread(void *param __unused, wait_result_t wr __unus
                     nonzero |= ev[k];
                 }
                 if (nonzero == 0u) {
+                    g_empty = g_empty + 1u;
                     break;
                 }
                 pbam_touch_ev = pbam_touch_ev + 1u;
@@ -587,8 +603,8 @@ extern "C" void pbam_start_touch_i2c(void) {
         }
         uint8_t cmd_clr = 0x62u;
         uint8_t cmd_on  = 0x10u;
-        (void)pbam_gpio_i2c_xfer(SEC_ADDR, &cmd_clr, 1u, nullptr, 0u);
-        (void)pbam_gpio_i2c_xfer(SEC_ADDR, &cmd_on, 1u, nullptr, 0u);
+        g_clear_rc = pbam_gpio_i2c_xfer(SEC_ADDR, &cmd_clr, 1u, nullptr, 0u);
+        g_sense_rc = pbam_gpio_i2c_xfer(SEC_ADDR, &cmd_on, 1u, nullptr, 0u);
         g_pbam_touch_g65 = mmio_read32(g_tlmm_va, GPIO65_IO) & 1u;
     }
     if (pbam_touch_mode == 'Q' || pbam_touch_mode == 'G') {
