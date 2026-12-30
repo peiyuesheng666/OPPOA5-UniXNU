@@ -17,6 +17,7 @@ extern "C" volatile uint64_t pbam_dslot_buf[32];
 extern "C" void pbam_hid_debug_dump(void);
 extern "C" void pbam_hid_inject_swipe(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1);
 extern "C" void pbam_hid_inject_tap(uint32_t x, uint32_t y);
+extern "C" volatile uint32_t pbam_mfb_begins, pbam_mfb_reg_calls;
 extern "C" volatile uint32_t pbam_mfb_swaps;
 extern "C" volatile uint32_t pbam_mfb_blits;
 extern "C" volatile uint32_t pbam_mfb_reg_mask;
@@ -569,8 +570,9 @@ static void emit_status(const char *tag) {
 
 static void emit_fb(void) {
     char ln[160];
-    snprintf(ln, sizeof(ln), "[FB] swaps=%u blits=%u tx_drop=%u\n", pbam_mfb_swaps, pbam_mfb_blits,
-             __atomic_load_n(&g_tx.dropped, __ATOMIC_RELAXED));
+    snprintf(ln, sizeof(ln), "[FB] swaps=%u blits=%u tx_drop=%u begins=%u reg_calls=%u\n",
+             pbam_mfb_swaps, pbam_mfb_blits, __atomic_load_n(&g_tx.dropped, __ATOMIC_RELAXED),
+             pbam_mfb_begins, pbam_mfb_reg_calls);
     pbam_usb_puts(ln);
     snprintf(ln, sizeof(ln),
              "[VBL] reg=0x%x en=0x%x s72=%u sent=%u err=0x%x sel=0x%016llx:0x%016llx\n",

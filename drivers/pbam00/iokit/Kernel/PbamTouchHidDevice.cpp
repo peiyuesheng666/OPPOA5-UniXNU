@@ -30,7 +30,7 @@ extern volatile uint32_t pbam_hid_err;
 extern volatile uint32_t pbam_hid_tune;
 extern volatile uint32_t pbam_edge_err;
 extern void pbam_usb_puts(const char *s);
-extern volatile uint32_t pbam_mfb_swaps, pbam_mfb_blits, pbam_mfb_vbl_sent;
+extern volatile uint32_t pbam_mfb_begins, pbam_mfb_swaps, pbam_mfb_blits, pbam_mfb_vbl_sent;
 extern volatile uint32_t pbam_ipc_bb2sb_cnt;
 extern volatile uint32_t pbam_ipc_bb_user_cnt;
 extern int snprintf(char *str, size_t size, const char *format, ...);
@@ -232,12 +232,12 @@ static void dispatch(IOService *self, OSObject *event, IOOptionBits options) {
       const uint32_t *evData = *reinterpret_cast<const uint32_t *const *>(
           reinterpret_cast<const uint8_t *>(event) + 16);
       if (evData) {
-        char evln[192];
+        char evln[224];
         snprintf(evln, sizeof(evln), "[EV] opt=0x%x t=%u m=0x%x cm=0x%x nch=%u "
-                 "dispatch=%u swaps=%u blits=%u vbl=%u bb2sb=%u panel=0x%x\n",
+                 "dispatch=%u swaps=%u blits=%u vbl=%u bb2sb=%u panel=0x%x begins=%u\n",
                  evData[2], evData[8], evData[10], evData[11], nch,
                  pbam_hid_disp, pbam_mfb_swaps, pbam_mfb_blits, pbam_mfb_vbl_sent,
-                 pbam_ipc_bb2sb_cnt, panelMatches);
+                 pbam_ipc_bb2sb_cnt, panelMatches, pbam_mfb_begins);
         pbam_usb_puts(evln);
       }
       if (children && nch > 0u) {

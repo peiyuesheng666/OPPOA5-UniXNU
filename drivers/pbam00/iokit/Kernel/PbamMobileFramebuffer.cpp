@@ -35,6 +35,8 @@ volatile uint32_t pbam_mfb_iosurf_ok = 0;
 volatile uint32_t pbam_mfb_dt_ok = 0;
 volatile uint32_t pbam_mfb_swap_id = 1;
 volatile int pbam_mfb_started = 0;
+volatile uint32_t pbam_mfb_begins = 0;
+volatile uint32_t pbam_mfb_reg_calls = 0;
 volatile uint32_t pbam_mfb_swaps = 0;
 volatile uint32_t pbam_mfb_blits = 0;
 volatile uint32_t pbam_mfb_last_sid = 0;
@@ -464,6 +466,8 @@ public:
 
     IOReturn registerNotificationPort(mach_port_t port, UInt32 type,
                                       io_user_reference_t refCon) override {
+        // Count even rejected registrations; reg_mask only records accepted ports.
+        __sync_fetch_and_add(&pbam_mfb_reg_calls, 1u);
         if (type >= 6u) {
             return kIOReturnBadArgument;
         }
@@ -535,6 +539,7 @@ public:
             }
             switch (selector) {
             case 4: /* swap_begin: out_sc=1 */
+                __sync_fetch_and_add(&pbam_mfb_begins, 1u);
                 if (args->scalarOutput && args->scalarOutputCount >= 1) {
                     args->scalarOutput[0] = (uint64_t)(pbam_mfb_swap_id++);
                     args->scalarOutputCount = 1;
