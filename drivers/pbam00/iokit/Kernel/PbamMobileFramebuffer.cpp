@@ -659,18 +659,18 @@ public:
                 args->scalarOutputCount = 0;
                 args->structureOutputSize = 0;
                 break;
-            case 73: /* disable notify: scIn=2 (type, ...) */
-                if (args->scalarInput && args->scalarInputCount >= 1u) {
-                    uint32_t ntype = (uint32_t)args->scalarInput[0];
-                    if (ntype < 6u) {
-                        if (g_mfb_vbl_lock) IOLockLock(g_mfb_vbl_lock);
-                        m_notif_en[ntype] = 0u;
-                        if (g_mfb_vbl_lock) IOLockUnlock(g_mfb_vbl_lock);
-                    }
-                }
+            case 73: /* notification mask: scIn=2 (type, mask), not disable */
                 args->scalarOutputCount = 0;
                 args->structureOutputSize = 0;
-                break;
+                if (!args->scalarInput || args->scalarInputCount != 2u ||
+                    args->scalarInput[0] >= 6u) {
+                    return kIOReturnBadArgument;
+                }
+                /* iOS 16.3 FrameInfo uses (3, tagMask). No masked payloads
+                 * are implemented yet; accept an empty mask, reject real
+                 * subscriptions, and leave selector 72 callbacks intact. */
+                return args->scalarInput[1] == 0ULL
+                    ? kIOReturnSuccess : kIOReturnUnsupported;
             default:
                 if (args->scalarOutput && args->scalarOutputCount > 0) {
                     for (uint32_t i = 0; i < args->scalarOutputCount; i++) {
