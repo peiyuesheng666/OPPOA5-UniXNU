@@ -22,7 +22,7 @@ firmware_files = load_firmware(R / 'out/adreno-firmware') if install_gpu_firmwar
 image = (R / sys.argv[1]).resolve()
 tag = sys.argv[2]
 assert image.is_relative_to(R / 'out' / 'test-logs') and image.name == 'sec-uefi-boot.img'
-previous = {'v369': 'v368', 'v370': 'v369', 'v371': 'v370', 'v372': 'v371', 'v373': 'v372', 'v374': 'v373', 'v375': 'v373', 'v377': 'v373'}[tag]
+previous = {'v369': 'v368', 'v370': 'v369', 'v371': 'v370', 'v372': 'v371', 'v373': 'v372', 'v374': 'v373', 'v375': 'v373', 'v377': 'v373', 'v378': 'v373'}[tag]
 usb_log = R / 'out' / 'live' / f'{tag}-usb-serial.log'
 assert not any(p.exists() for p in (usb_log, usb_log.with_suffix('.cmd'), usb_log.with_suffix('.events')))
 
@@ -30,6 +30,8 @@ audit = json.loads((E / f'{tag}-final-candidate-audit.json').read_text(encoding=
 assert audit['passed'] and hashlib.sha256(image.read_bytes()).hexdigest() == audit['boot_sha256']
 assert audit['flags']['_pbam_compact_diag_enabled']['value'] == 1
 traced = {
+    'v378': ('adbe9300a4d95e422c12e18aaa5067d7d555f6f640e1803fab8d9397682f466a',
+             'f35be2a73419d7c99706b17c55cff083753fd059cfadf240064dc5fd89791a23'),
     'v370': ('0ba7d00a919d41be5f7cec0a9f4a6175350409fc5f8f6fc7a30cb273d7cd125c',
              '21ae44ed2c8ad3a889db3b05b228cdbf6e35c25032ee4125a30640c93220b4e2'),
     'v371': ('2127c2bbf518206f5ec01ae69265d63ee164a9176dbd4d74d607b31ae16decdc',
@@ -254,6 +256,7 @@ finally:
     print('OUTCOME=' + outcome, flush=True)
     rel_d = str(D.relative_to(R)).replace('\\', '/')
     purpose = ('普通微码安装ACK+被动COM日志；GPU执行未验收' if install_gpu_firmware else
+               '共享SMEM/SMD只读发现+真实触摸UI响应' if tag == 'v378' else
                'SEC状态恢复/只读扫描状态+真实触摸UI响应' if tag in ('v375', 'v377') else
                'IOMFB 60Hz VBL(slot5/sel72/73/registerNotificationPort)+触控UI响应')
     msg = f'[真机 b658f72c] {tag} {purpose}实测 — {outcome}；证据 {rel_d}；无分区回读、无相机、未访问其他设备。'
