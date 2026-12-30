@@ -14,6 +14,10 @@
 
 # 4. OPPO A5 (PBAM00) A35 stock boot.img and vendor firmware inputs
 #    Used for Android boot v0 layout, AVB metadata verification, and hardware bring-up reference.
+#    Adreno 506 ordinary microcode filenames: a530_pm4.fw and a530_pfp.fw.
+#    Keep the original user-supplied copies outside Git. The parser in
+#    PbamAdrenoFirmware.h stages the payload after its four-byte file header;
+#    it does not establish provenance, GPU DMA mappings, or execution readiness.
 
 # 5. Host TianoCompress binary (built from EDK2 BaseTools)
 #    Expected via PBAM_TIANO_COMPRESS or out/test-logs/*/tools/TianoCompress
