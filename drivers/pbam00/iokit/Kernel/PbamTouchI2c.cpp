@@ -28,7 +28,7 @@ static PbamTouchReport g_fingers = {};
 
 extern "C" volatile uint32_t pbam_touch_mode = 0;
 extern "C" volatile uint32_t pbam_touch_id = 0;
-extern "C" volatile uint32_t pbam_touch_bs = 0;
+static volatile uint32_t g_firmware_integrity = 0;
 extern "C" volatile uint32_t pbam_touch_ev = 0;
 extern "C" volatile uint32_t pbam_touch_coords = 0;
 extern "C" volatile uint32_t pbam_touch_seq = 0;
@@ -37,7 +37,7 @@ extern "C" volatile uint32_t pbam_touch_y = 0;
 extern "C" volatile uint32_t pbam_touch_st = 0;
 extern "C" volatile uint32_t pbam_touch_tid = 0;
 
-static volatile uint32_t g_pbam_touch_fw = 0;
+static volatile uint32_t g_device_id = 0;
 static volatile uint32_t g_pbam_touch_raw = 0;
 static volatile uint32_t g_pbam_touch_g65 = 1;
 static volatile uint32_t g_polls, g_irq_low, g_read_fail, g_empty;
@@ -47,8 +47,8 @@ static volatile int g_pbam_touch_started = 0;
 // Sample counters only: never drain the SEC FIFO from the console thread.
 extern "C" void pbam_touch_bus_status(char *line, size_t capacity) {
     snprintf(line, capacity,
-        "[TPBUS] id=%06x boot=%02x clear=%d sense=%d polls=%u irq_low=%u gpio65=%u empty=%u fail=%u last_error=%d\n",
-        pbam_touch_id, pbam_touch_bs, g_clear_rc, g_sense_rc, g_polls,
+        "[TPBUS] id=%06x integrity=%02x device=%08x clear=%d sense=%d polls=%u irq_low=%u gpio65=%u empty=%u fail=%u last_error=%d\n",
+        pbam_touch_id, g_firmware_integrity, g_device_id, g_clear_rc, g_sense_rc, g_polls,
         g_irq_low, g_pbam_touch_g65, g_empty, g_read_fail, g_last_read_error);
 }
 
@@ -592,14 +592,14 @@ extern "C" void pbam_start_touch_i2c(void) {
     pbam_touch_id = ((uint32_t)id[0] << 16) | ((uint32_t)id[1] << 8) | (uint32_t)id[2];
 
     if (pbam_touch_mode == 'Q' || pbam_touch_mode == 'G') {
-        uint8_t bs = 0;
-        if (pbam_touch_xfer(0x21u, &bs, 1u) == 0) {
-            pbam_touch_bs = bs;
+        uint8_t integrity = 0;
+        if (pbam_touch_xfer(0x21u, &integrity, 1u) == 0) {
+            g_firmware_integrity = integrity;
         }
-        uint8_t fw[4] = {0, 0, 0, 0};
-        if (pbam_touch_xfer(0x22u, fw, 4u) == 0) {
-            g_pbam_touch_fw = ((uint32_t)fw[0] << 24) | ((uint32_t)fw[1] << 16) |
-                              ((uint32_t)fw[2] << 8) | (uint32_t)fw[3];
+        uint8_t device[4] = {0, 0, 0, 0};
+        if (pbam_touch_xfer(0x22u, device, 4u) == 0) {
+            g_device_id = ((uint32_t)device[0] << 24) | ((uint32_t)device[1] << 16) |
+                              ((uint32_t)device[2] << 8) | (uint32_t)device[3];
         }
         uint8_t cmd_clr = 0x62u;
         uint8_t cmd_on  = 0x10u;
