@@ -215,3 +215,32 @@ installer file reads. Fault injection covers ACK/state mismatch, active/stale
 transfers, fragmented output, short writes, panic, disconnect and deadlines;
 Win32 mocks check exclusive open, identity changes and setup cleanup. These
 remain host tests; physical USB timing and phone filesystem writes are pending.
+
+### RPM v0 supply protocol preparation
+
+`PbamRpmV0.h` provides the bounded RPM v0 request/ACK codec and a single-owner
+transaction state machine needed before the GPU supply transport. Live PBAM00
+Recovery metadata reports `rpm_msg_fmt_ver=0`, channel `rpm_requests` on edge 15,
+and `pm8953_s2_level` as `smpa:2` using `vlvl`. These observations select the
+protocol; the helper does not assume that XNU has inherited an open SMD channel.
+The DT `qcom,set=3` selects active and sleep clients; on the wire those are two
+separate sets, 0 and 1. Voltage levels and `swen` must follow the board policy.
+
+Requests use explicit little-endian fields and stay below 256 bytes. ACK parsing
+bounds every TLV, requires exactly one matching nonzero message ID, preserves
+remote errors, and rejects duplicate/unknown tags. Stale IDs do not complete a
+request or extend its deadline. One owner must serialize all RPM clients; a send
+failure, malformed reply, timeout or clock regression faults the exchange with
+no automatic retry. IDs never wrap into reuse. Recreating the helper alone does
+not reset a channel or reconcile an uncertain regulator vote.
+
+```sh
+python3 tests/pbam00/test_rpm_v0.py
+```
+
+This runs production code under host ASan/UBSan with literal request/ACK vectors,
+malformed/truncated packets and transaction failures. The helper is not yet
+connected to SMEM/SMD, shared supply voting, GFX LDO, GDSC or clocks; neither host
+tests nor an ARM64 object check prove power delivery or GPU execution. No current
+candidate was rebuilt or flashed for this addition. The original PAS13/ZAP
+security requirements remain unchanged.
