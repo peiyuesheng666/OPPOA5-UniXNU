@@ -4,6 +4,12 @@ import os
 import pathlib
 import subprocess
 
+# v369 stays tied to its immutable patch; later candidates require the current
+# tracked board files, including newly added headers, before invoking make.
+if os.environ.get("PBAM_VERSION_TAG", "v369") != "v369":
+    from sync_sources import sync_sources
+    sync_sources(pathlib.Path(os.environ.get("PBAM_XNU_SRC", "/root/pbam00-build/ios16-board-live-v1")))
+
 DST = pathlib.Path(os.environ.get("PBAM_XNU_SRC", "/root/pbam00-build/ios16-board-live-v1"))
 DEPS = os.environ.get("PBAM_XNU_DEPS", "/root/oppo-a5-ios/xnu-deps")
 TMP = pathlib.Path(os.environ.get("PBAM_TMPDIR", "/root/pbam00-build/.tmp"))

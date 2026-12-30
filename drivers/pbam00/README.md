@@ -1,8 +1,15 @@
-# PBAM00 Added XNU Drivers & Board Headers (`v369` Mirror)
+# PBAM00 XNU Drivers & Board Headers
 
-This directory mirrors the 32 files added on top of clean Apple XNU `8792.81.2` (`19c3b8c28c31cb8130e034cfb5df6bf9ba342d90`) for convenient reading and code review on GitHub.
+This directory contains the current board files layered over the restored XNU `8792.81.2` (`19c3b8c28c31cb8130e034cfb5df6bf9ba342d90`) tree, including fixes made after v369.
 
-> **Authoritative source**: [`patches/xnu/0001-pbam00-xnu-8792-v369.patch`](../../patches/xnu/0001-pbam00-xnu-8792-v369.patch) contains both these 32 added files and all 102 modified XNU files. Always restore from base XNU using `scripts/restore_xnu_v369.sh`.
+The immutable [`v369 patch`](../../patches/xnu/0001-pbam00-xnu-8792-v369.patch) restores the recovery baseline, including the original 32 added and 102 modified XNU files. Restore it with `scripts/restore_xnu_v369.sh`. For a later candidate, review local board edits and apply this tracked overlay before building:
+
+```bash
+python3 scripts/pbam00/sync_sources.py --apply /root/pbam00-build/ios16-board-live-v1
+python3 scripts/pbam00/sync_sources.py /root/pbam00-build/ios16-board-live-v1
+```
+
+`rebuild.py` requires a matching overlay when `PBAM_VERSION_TAG` is set to a value other than `v369`. Its check does not overwrite local edits. The v369 restoration path and patch hash remain unchanged. Overlay verification alone does not prove a kernel build or phone boot.
 
 Key components:
 - `iokit/Kernel/PbamMobileFramebuffer.cpp` — Framebuffer presentation, MDSS GOP bridge, `[MFBCALL]` & `[VBL]` diagnostics
