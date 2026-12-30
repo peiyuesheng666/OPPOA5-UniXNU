@@ -139,6 +139,7 @@ def patch_843419(macho_path: str):
     for lo, hi in veneer_ranges:
         assert not (lo < pad_off+0x600 and hi > pad_off), "veneer overlaps stub reservation"
     tmp = pathlib.Path(__import__("os").environ.get("PBAM_TMPDIR", "/root/pbam00-build/.tmp"))
+    (tmp / "live-v1").mkdir(parents=True, exist_ok=True)
     (tmp / "live-v1/a53-patch-layout.json").write_text(
         __import__("json").dumps({"pad_off": pad_off, "stub_bytes": 0x600,
           "veneer_count": len(sites), "veneer_ranges": [[a,b] for a,b in veneer_ranges], "pools":pools,"reserved":reserved,"sites":site_audit}, indent=2))
