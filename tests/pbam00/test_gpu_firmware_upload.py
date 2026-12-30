@@ -12,7 +12,9 @@ class GpuFirmwareUploadTests(unittest.TestCase):
         source = (ROOT/'drivers/pbam00/iokit/Kernel/PbamUsbSerial.cpp').read_text()
         parsers = source[source.index('static bool str_eq('):source.index('static bool parse_u32_dec(')]
         begin = source.index('static void handle_gpu_firmware(')
-        handler = source[begin:source.index('// Read the GCC graphics page only.', begin)]
+        # Keep this extraction scoped to the firmware command. Later console
+        # diagnostics have their own production dependencies and test harnesses.
+        handler = source[begin:source.index('// --- Explicit allocator-header diagnostic', begin)]
         code = '#include "'+str(ROOT/'tests/pbam00/adreno_firmware_upload.cpp')+'"\n'+parsers+handler
         with tempfile.TemporaryDirectory(prefix='gpu-upload-', dir=os.environ.get('TMPDIR')) as tmp:
             cpp, exe = Path(tmp)/'upload.cpp', Path(tmp)/'upload'

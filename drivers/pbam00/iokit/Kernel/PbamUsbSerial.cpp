@@ -11,6 +11,9 @@
 #include "PbamAdrenoDma.h"
 #include "PbamAdrenoFirmwareFile.h"
 #include "PbamAdrenoFirmwareUpload.h"
+#include "PbamSmem11Xnu.h"
+#include "PbamSmemResources.h"
+#include <pexpert/device_tree.h>
 
 // Same placement-new declaration used by XNU libkern safe_allocation.h.
 void *operator new(size_t, void *) noexcept;
@@ -668,6 +671,92 @@ static void handle_gpu_firmware(char **tok, int nt) {
     pbam_usb_puts(line);
 }
 
+// --- Explicit allocator-header diagnostic (USB kernel thread only) ---
+struct PbamSmemDeviceTree {
+    bool get(const char *path, const char *key, const void *&data, size_t &bytes) {
+        data = nullptr; bytes = 0;
+        DTEntry entry = nullptr;
+        unsigned int size = 0;
+        if (SecureDTLookupEntry(nullptr, path, &entry) != kSuccess || !entry ||
+            SecureDTGetProperty(entry, key, &data, &size) != kSuccess) return false;
+        bytes = size;
+        return data != nullptr;
+    }
+};
+
+// Sole APPS allocation-lock client today. ALL future local S:3 users must use
+// this same gate (or move ownership to one shared service), never a second lock.
+// Init and commands run only on the sole sleepable USB kernel thread. Objects
+// remain resident until reboot; faulted/inherited remote ownership is not reset.
+static void emit_smem_metadata(void) {
+    PbamSmemDeviceTree dt;
+    PbamSmemResources::Config resources;
+    if (!PbamSmemResources::load(dt, resources)) {
+        pbam_usb_puts("[SMEM] resource_contract=missing_or_mismatched capture=not_attempted transport=unverified\n");
+        return;
+    }
+    using Capture = PbamSmem11Xnu;
+    using Snapshot = Capture::Snapshot;
+    // The >8KiB snapshot MUST be resident heap storage, never a kernel stack
+    // local. It is private to this command and freed after every result path.
+    void *allocation = IOMallocZero(sizeof(Snapshot));
+    if (!allocation) {
+        pbam_usb_puts("[SMEM] snapshot_allocation=failed capture=not_attempted transport=unverified\n");
+        return;
+    }
+    Snapshot *snapshot = new (allocation) Snapshot;
+    alignas(Capture) static unsigned char storage[sizeof(Capture)];
+    static Capture *capture = nullptr;
+    static IOSimpleLock *allLocalUsers = nullptr;
+    static IOReturn mapResult = kIOReturnNotReady;
+    if (!capture) {
+        allLocalUsers = IOSimpleLockAlloc();
+        if (!allLocalUsers) {
+            pbam_usb_puts("[SMEM] local_lock_allocation=failed capture=not_attempted transport=unverified\n");
+            snapshot->~Snapshot(); IOFree(allocation, sizeof(Snapshot));
+            return;
+        }
+        capture = new (storage) Capture(*allLocalUsers);
+        mapResult = capture->create({resources.lockPhysical, resources.lockBytes, resources.locks},
+                                    resources.regions, 2u);
+    }
+    char line[192];
+    if (mapResult != kIOReturnSuccess) {
+        snprintf(line, sizeof(line), "[SMEM] mapping_rc=0x%08x capture=not_attempted retry=after_reboot transport=unverified\n",
+                 static_cast<unsigned>(mapResult));
+        pbam_usb_puts(line);
+    } else {
+        const auto result = capture->tryCapture(*snapshot);
+        const char *name = "not_ready";
+        switch (result) {
+        case Capture::Result::Ok: name = "ok"; break;
+        case Capture::Result::LocalBusy: name = "local_busy"; break;
+        case Capture::Result::RemoteBusy: name = "remote_busy"; break;
+        case Capture::Result::LostOwnership: name = "lost_ownership"; break;
+        case Capture::Result::Faulted: name = "faulted"; break;
+        case Capture::Result::InvalidHeader: name = "invalid_header"; break;
+        default: break;
+        }
+        snprintf(line, sizeof(line), "[SMEM] capture=%s header_bytes=%u scope=allocator_only transport=unverified\n",
+                 name, static_cast<unsigned>(snapshot->view().bytes));
+        pbam_usb_puts(line);
+        if (result == Capture::Result::Ok) {
+            // 13/266 are table allocations; 18/342 are recorded candidate IDs,
+            // not a claim that a live channel currently assigns them to RPM.
+            static const uint32_t items[] = {13u, 266u, 18u, 342u};
+            for (unsigned i = 0; i < sizeof(items) / sizeof(items[0]); ++i) {
+                PbamSmem11::Span span{};
+                const auto rc = PbamSmem11::lookup(snapshot->view(), resources.regions, 2u, items[i], span);
+                snprintf(line, sizeof(line), "[SMEM] item=%u rc=%u region=%u offset=0x%x bytes=0x%x pa=0x%llx\n",
+                         items[i], static_cast<unsigned>(rc), static_cast<unsigned>(span.region),
+                         span.offset, span.bytes, static_cast<unsigned long long>(span.physical));
+                pbam_usb_puts(line);
+            }
+        }
+    }
+    snapshot->~Snapshot(); IOFree(allocation, sizeof(Snapshot));
+}
+
 // Read the GCC graphics page only. GPU and SMMU register
 // accesses need separately established power, clocks and ownership; this command
 // does not enable them, authenticate ZAP, or submit work.
@@ -748,6 +837,7 @@ static void handle_cmd(char *cmd) {
             "  fb                    - report swap/blit, VBL and IPC counters only\n"
             "  gpu                   - read GCC graphics power/clock state only\n"
             "  gpu stage             - load pinned disk microcode and prepare CPU-owned DMA\n"
+            "  gpu smem              - bounded allocator-header metadata under S:3 (no channel/FIFO access)\n"
             "  gpu fw <op>           - begin pm4|pfp / data hex_offset hex_bytes / commit / abort / status\n"
             "  tap [x y]             - inject touch tap (default 360 760)\n"
             "  swipe [x0 y0 x1 y1]   - inject 20-step touch swipe (default 360 1500 360 600)\n"
@@ -773,8 +863,9 @@ static void handle_cmd(char *cmd) {
     } else if (str_eq(tok[0], "gpu")) {
         if (nt == 1) emit_gpu_power();
         else if (nt == 2 && str_eq(tok[1], "stage")) stage_gpu_memory();
+        else if (nt == 2 && str_eq(tok[1], "smem")) emit_smem_metadata();
         else if (nt >= 2 && str_eq(tok[1], "fw")) handle_gpu_firmware(tok, nt);
-        else pbam_usb_puts("[ERR] usage: gpu [stage]\n");
+        else pbam_usb_puts("[ERR] usage: gpu [stage|smem|fw <op>]\n");
     } else if (str_eq(tok[0], "tap")) {
         uint32_t x = 360u, y = 760u;
         if (nt >= 3) {

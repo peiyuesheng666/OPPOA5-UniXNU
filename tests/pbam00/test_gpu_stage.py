@@ -40,7 +40,7 @@ class GpuStageTests(unittest.TestCase):
             else:
                 print('LOCAL_INPUT_SUCCESS_CASES_NOT_RUN: set PBAM_ADRENO_LOCAL_FIRMWARE for pinned inputs')
         self.assertIn('nt == 2 && str_eq(tok[1], "stage")', source)
-        self.assertIn('usage: gpu [stage]', source)
+        self.assertIn('usage: gpu [stage|smem|fw <op>]', source)
 
 
 if __name__ == '__main__':
