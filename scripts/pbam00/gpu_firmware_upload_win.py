@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[2]
 class WindowsSerial:
     def __init__(self, monitor):
         self.monitor, self.handle = monitor, None
+        self.closed_confirmed = True
         self.port = monitor.find_pbam_com_port(set())
         if not self.port:
             raise UploadError('No live b658f72c PBAM00 COM instance')
@@ -33,6 +34,7 @@ class WindowsSerial:
         if self.handle == monitor.INVALID_HANDLE_VALUE:
             self.handle = None
             raise UploadError('Exclusive PBAM00 COM open failed; leave any existing owner running')
+        self.closed_confirmed = False
         try:
             if not self.check_identity():
                 raise UploadError('PBAM00 instance changed during exclusive open')
@@ -77,6 +79,7 @@ class WindowsSerial:
             handle, self.handle = self.handle, None
             if not self.monitor.k32.CloseHandle(handle):
                 raise UploadError('CloseHandle failed')
+            self.closed_confirmed = True
 
 
 def evidence_directory(path):
@@ -91,7 +94,7 @@ def evidence_directory(path):
 def run(files, evidence, monitor, *, session_timeout=240.0, cancelled=None):
     summary = {'serial': 'b658f72c', 'environment': 'attended XNU COM firmware install',
                'status': 'FAILED', 'readback': False, 'gpu_execution': False,
-               'reboots': False, 'partition_flash': False, 'committed': []}
+               'reboots': False, 'partition_flash': False, 'committed': [], 'com_closed': False}
     transport = session = None
     try:
         with (evidence / 'rx.raw.log').open('xb') as raw, (evidence / 'events.jsonl').open('x', encoding='utf-8') as events:
@@ -114,6 +117,7 @@ def run(files, evidence, monitor, *, session_timeout=240.0, cancelled=None):
                 transport.close()
             except UploadError as error:
                 summary.update(status='FAILED', close_error=str(error))
+        summary['com_closed'] = transport is not None and getattr(transport, 'closed_confirmed', False) is True
         (evidence / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n', encoding='utf-8')
     return summary
 

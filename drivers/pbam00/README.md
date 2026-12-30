@@ -251,3 +251,38 @@ never sends an abort/retry. A commit whose ACK was not consumed stays unconfirme
 The serial watcher also supports starting in passive mode: it opens read-only,
 never transmits trace/drop-file commands, and preserves native-edge touch capture
 selection for v377 when active monitoring is explicitly used.
+
+### Attended v377 boot and sole COM ownership
+
+`single_boot_v369_win.py` accepts the audited v377 boot/kernel pins and uses the
+last phone-tested v373 Recovery state as its pstore/boot-ID baseline. Existing
+identity, duplicate-run, protected-slot archive, watchdog and no-readback gates
+remain in force. The new opt-in mode validates both local ordinary firmware pins
+before device access:
+
+```text
+python scripts/pbam00/single_boot_v369_win.py <audited-v377-sec-uefi-boot.img> v377 --attended --upload-gpu-firmware
+```
+
+Only use `--attended` for a currently attended, authorized target after the normal
+preflight. This does not waive attendance or trigger any run automatically.
+Without the upload flag, v377 uses normal touch/status capture. With it, the
+uploader is the first exclusive COM owner and retains all early RX itself. It
+attempts installation once, saves and registers its result, then permits a
+read-only/passive log monitor only after COM closure is explicitly confirmed.
+Passive reconnects cannot replay firmware or drop-file commands. Uncertain
+closure prohibits a second owner. Boot cancellation reaches the uploader, and
+the runner joins that worker before finalizing its evidence. An unconfirmed
+upload or failed result registration makes the runner return failure while
+preserving the actual write/ACK result. The original security chain and pstore
+protection still apply; neither the coordinator nor uploader issues `gpu stage`.
+
+Host tests exercise the production coordinator, uploader, per-command ACKs,
+cancellation, pin rejection, close failure and passive handoff:
+
+```sh
+PYTHONPATH=. python3 -m unittest tests.pbam00.test_gpu_boot_session
+```
+
+This runner/coordinator has not been used for a v377 phone boot. v377 remains the
+same previously audited, unflashed candidate; no kernel rebuild was necessary.

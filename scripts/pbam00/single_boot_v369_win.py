@@ -9,13 +9,20 @@ NO_WIN = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import usb_serial_monitor_win as usbmon
+from gpu_firmware_upload import load_firmware
+from gpu_boot_session import watch_boot_with_upload
 
-if not __debug__ or sys.argv[3:] != ['--attended']:
-    raise SystemExit('Requires an attended test and enabled safety assertions')
+options = sys.argv[3:]
+if not __debug__ or options not in (['--attended'], ['--attended', '--upload-gpu-firmware']):
+    raise SystemExit('Requires an attended test and enabled safety assertions; optional --upload-gpu-firmware follows --attended')
+install_gpu_firmware = '--upload-gpu-firmware' in options
+if install_gpu_firmware and sys.argv[2] != 'v377':
+    raise SystemExit('GPU firmware boot upload requires the audited v377 protocol')
+firmware_files = load_firmware(R / 'out/adreno-firmware') if install_gpu_firmware else None
 image = (R / sys.argv[1]).resolve()
 tag = sys.argv[2]
 assert image.is_relative_to(R / 'out' / 'test-logs') and image.name == 'sec-uefi-boot.img'
-previous = {'v369': 'v368', 'v370': 'v369', 'v371': 'v370', 'v372': 'v371', 'v373': 'v372', 'v374': 'v373', 'v375': 'v373'}[tag]
+previous = {'v369': 'v368', 'v370': 'v369', 'v371': 'v370', 'v372': 'v371', 'v373': 'v372', 'v374': 'v373', 'v375': 'v373', 'v377': 'v373'}[tag]
 usb_log = R / 'out' / 'live' / f'{tag}-usb-serial.log'
 assert not any(p.exists() for p in (usb_log, usb_log.with_suffix('.cmd'), usb_log.with_suffix('.events')))
 
@@ -35,6 +42,8 @@ traced = {
              '69dc0c73fb29b3277cf178adce542cb64a2e3d93222fbe0494c2a6aec2d6c962'),
     'v375': ('96432fddd7ca63ddf79382bb4fd9d3b32783c04e9497d86f9331b9368f58011b',
              '5e86ff20e647085cf5ae31cc150648d191bbf554b60d595f8cd053e2f00cd58a'),
+    'v377': ('492555807f6fd1fb635d326fb6cce9649d58aea9655897c7bd174386a49ab00c',
+             'd76fd9fb82dcddaaadcd785c6a611700b2f2499b508727d7a424ebeb0d305ac5'),
 }
 if tag in traced:
     assert (audit['boot_sha256'], audit['kernel_sha256']) == traced[tag]
@@ -108,7 +117,11 @@ usb_result = {'found_port': None, 'bytes': 0}
 
 def usb_watcher(baseline_ports, log_path):
     try:
-        usbmon.watch_boot(baseline_ports, log_path, stop_usb, usb_result, trace=tag in traced)
+        if install_gpu_firmware:
+            watch_boot_with_upload(baseline_ports, log_path, stop_usb, usb_result,
+                files=firmware_files, evidence=D / 'gpu-firmware-install', monitor=usbmon)
+        else:
+            usbmon.watch_boot(baseline_ports, log_path, stop_usb, usb_result, trace=tag in traced)
     except Exception as ex:
         usb_result['error'] = repr(ex)
         traceback.print_exc()
@@ -187,7 +200,8 @@ try:
                     break
         time.sleep(5)
     stop_usb[0] = True
-    wt.join(timeout=3)
+    wt.join(timeout=35)
+    assert not wt.is_alive(), 'USB owner did not stop; inspect live process, do not start another'
     summary['usb_serial'] = usb_result
     if not new:
         summary['recovery_timeout_720s'] = True
@@ -223,14 +237,28 @@ except BaseException as ex:
     outcome = '中止/失败：' + repr(ex) + '；未自动重试或恢复原厂，请检查原始命令输出'
     traceback.print_exc()
 finally:
+    stop_usb[0] = True
+    if 'wt' in globals() and wt.is_alive():
+        wt.join(timeout=35)
+        if wt.is_alive():
+            summary['error'] = summary.get('error', '') + '; USB worker still live: no new owner permitted'
     summary['usb_serial'] = usb_result
+    if install_gpu_firmware:
+        install = usb_result.get('gpu_firmware_install', {})
+        summary['firmware_install_confirmed'] = (
+            install.get('status') == 'WRITE_CLOSE_ACKNOWLEDGED' and
+            install.get('com_closed') is True and install.get('report_recorded') is True)
+        outcome += '；普通微码安装=' + install.get('status', 'NOT_ATTEMPTED') + '（不代表GPU执行）'
     summary['outcome'] = outcome
     (D / 'summary.json').write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding='utf-8')
     print('OUTCOME=' + outcome, flush=True)
     rel_d = str(D.relative_to(R)).replace('\\', '/')
-    purpose = 'SEC状态恢复/只读扫描状态+真实触摸UI响应' if tag == 'v375' else 'IOMFB 60Hz VBL(slot5/sel72/73/registerNotificationPort)+触控UI响应'
+    purpose = ('普通微码安装ACK+被动COM日志；GPU执行未验收' if install_gpu_firmware else
+               'SEC状态恢复/只读扫描状态+真实触摸UI响应' if tag in ('v375', 'v377') else
+               'IOMFB 60Hz VBL(slot5/sel72/73/registerNotificationPort)+触控UI响应')
     msg = f'[真机 b658f72c] {tag} {purpose}实测 — {outcome}；证据 {rel_d}；无分区回读、无相机、未访问其他设备。'
     subprocess.run(['wsl', '-d', 'Ubuntu-22.04', '--', 'python3', '/mnt/c/Users/Dev裴月笙/Documents/ChatGPT/OPPOA5iOS/UniXNU-pbam00/scripts/report.py', msg], check=False, creationflags=NO_WIN)
 
-if 'error' in summary:
+if ('error' in summary or usb_result.get('error') or
+        (install_gpu_firmware and not summary.get('firmware_install_confirmed'))):
     raise SystemExit(1)

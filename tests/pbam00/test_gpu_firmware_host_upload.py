@@ -217,9 +217,21 @@ class WindowsAdapterTests(unittest.TestCase):
         self.assertEqual(args[:3], ('\\\\.\\COM29', monitor.GENERIC_READ | monitor.GENERIC_WRITE, 0))
         m.k32.WriteFile.assert_not_called()
         m.k32.PurgeComm.assert_not_called()
+        self.assertFalse(serial.closed_confirmed)
         serial.close()
         serial.close()
+        self.assertTrue(serial.closed_confirmed)
         m.k32.CloseHandle.assert_called_once_with(123)
+    def test_failed_close_is_never_reported_as_released(self):
+        m = self.fake_monitor()
+        serial = win.WindowsSerial(m)
+        m.k32.CloseHandle.return_value = 0
+        with self.assertRaisesRegex(upload.UploadError, 'CloseHandle failed'):
+            serial.close()
+        serial.close()  # A no-op must not turn uncertainty into success.
+        self.assertFalse(serial.closed_confirmed)
+        m.k32.CloseHandle.assert_called_once_with(123)
+
     def test_wrong_instance_and_owner_conflict_never_write(self):
         for port, handle in [(None, 123), ('COM29', monitor.INVALID_HANDLE_VALUE)]:
             m = self.fake_monitor()
