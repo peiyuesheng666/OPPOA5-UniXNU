@@ -39,6 +39,17 @@ struct PbamTouchReport {
         emit(report);
     }
 
+    // The controller lost its contact history (reset or discarded FIFO).
+    void releaseAll(Sink emit) {
+        flush(emit); // preserve pending press/move/lift order first
+        for (unsigned i = 0; i < 10; ++i) {
+            if (contacts[i].flags != 3) continue;
+            contacts[i].flags = 2;
+            changed |= 1u << i;
+        }
+        flush(emit); // retain already-scaled coordinates; lift each active ID once
+    }
+
     void update(unsigned id, unsigned state, uint32_t x, uint32_t y, Sink emit) {
         if (!id || id > 10 || !state || state > 3) return;
         Contact &c = contacts[id - 1];
