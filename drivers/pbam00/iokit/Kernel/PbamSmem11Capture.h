@@ -20,6 +20,7 @@ public:
     class Snapshot {
         friend class PbamSmem11Capture<Io>;
     public:
+        void invalidate() { ready_ = false; }
         // Failed captures invalidate even a previously successful view.
         Header::View view() const {
             return ready_ ? Header::View{bytes_, sizeof(bytes_)} : Header::View{nullptr, 0};

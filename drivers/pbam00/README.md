@@ -369,3 +369,28 @@ full device/memory barriers and all local clients serialized. There is still no
 concrete MMIO adapter or driver caller. `tests/pbam00/test_smem11_capture.py`
 checks the production capture with fake I/O under ASan/UBSan; this does not prove
 a live lock acquisition, shared-memory capture, RPM vote or GPU execution.
+
+
+`PbamSmem11Xnu.h` now supplies concrete IOMemoryDescriptor/IOMemoryMap access
+for that capture. It maps only the primary header pages (uncached/read-only)
+and the S:3 register page (uncached/read/write), not the auxiliary region or
+SMD tables/FIFOs. It checks page-rounded containment inside the supplied
+resources and rejects overlap with XNU's current `gPhysBase/real_phys_size`
+range, including overflow or unavailable bounds. Failed mappings are released;
+a mapping attempt cannot be retried by rebinding that object.
+
+The owner must first establish the current board resource tree, SFPB
+compatibility, and one shared IOSimpleLock for **all** local S:3 users. Setup
+and teardown require a quiescent owner thread. Each capture disables interrupts,
+tries that shared lock once, captures/releases the remote lock, and restores
+the original interrupt state. Each caller supplies its own resident heap
+Snapshot; local contention invalidates that output without waiting or touching
+hardware. Destroying mappings never resets an inherited lock.
+
+`tests/pbam00/test_smem11_xnu.py` checks 4/16KiB pages, current-RAM alias
+rejection, partial setup failures, local contention, inherited APPS ownership,
+and interrupt restoration under host ASan/UBSan. Its ordinary host memory does
+not emulate SFPB arbitration; the generic capture/lock tests cover injected
+ownership failures separately. ARM64 object compilation proves API compatibility
+only. There is still no driver/console caller or live mapping/lock evidence,
+and this source has not changed or replaced the pinned v377 boot candidate.
