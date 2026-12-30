@@ -2,22 +2,31 @@ from pathlib import Path
 import subprocess, os, sys, time, json, hashlib, re, traceback, threading
 
 R = Path(r'C:\Users\Dev裴月笙\Documents\ChatGPT\OPPOA5iOS')
-E = Path(__file__).parent
+E = R / 'out/test-logs/v152-irq-witness-20261228T073428Z'
 ADB = r'C:\Users\Dev裴月笙\AppData\Local\Android\Sdk\platform-tools\adb.exe'
 SERIAL = 'b658f72c'
 NO_WIN = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
-sys.path.insert(0, str(E))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import usb_serial_monitor_win as usbmon
 
+if not __debug__ or sys.argv[3:] != ['--attended']:
+    raise SystemExit('Requires an attended test and enabled safety assertions')
 image = (R / sys.argv[1]).resolve()
 tag = sys.argv[2]
 assert image.is_relative_to(R / 'out' / 'test-logs') and image.name == 'sec-uefi-boot.img'
-assert tag == 'v369'
+assert tag in ('v369', 'v370')
+usb_log = R / 'out' / 'live' / f'{tag}-usb-serial.log'
+assert not any(p.exists() for p in (usb_log, usb_log.with_suffix('.cmd'), usb_log.with_suffix('.events')))
 
-audit = json.loads((E / 'v369-final-candidate-audit.json').read_text(encoding='utf-8'))
+audit = json.loads((E / f'{tag}-final-candidate-audit.json').read_text(encoding='utf-8'))
 assert audit['passed'] and hashlib.sha256(image.read_bytes()).hexdigest() == audit['boot_sha256']
 assert audit['flags']['_pbam_compact_diag_enabled']['value'] == 1
+if tag == 'v370':
+    assert audit['boot_sha256'] == '0ba7d00a919d41be5f7cec0a9f4a6175350409fc5f8f6fc7a30cb273d7cd125c'
+    assert audit['kernel_sha256'] == '21ae44ed2c8ad3a889db3b05b228cdbf6e35c25032ee4125a30640c93220b4e2'
+    assert audit['resident_spans_verified'] == 65
+    assert all(audit['flags'][k]['value'] == 0 for k in ('_pbam_irq_diag_enabled', '_pbam_exec_diag_enabled'))
 
 D = E / tag
 D.mkdir(exist_ok=False)
@@ -30,7 +39,7 @@ summary = {
     'image': str(image.relative_to(R)).replace('\\', '/'),
     'image_sha256': hashlib.sha256(image.read_bytes()).hexdigest(),
     'phone_boot_proven': False,
-    'runner': 'windows-python-req10-silent-usbmon-rw-v369',
+    'runner': f'windows-python-req10-silent-usbmon-rw-{tag}',
 }
 
 def a(*args, stdin=None, timeout=15, check=True):
@@ -57,6 +66,8 @@ def a(*args, stdin=None, timeout=15, check=True):
 def identity():
     st = a('get-state').stdout.decode().strip()
     assert st == 'recovery', f'expected recovery, got {st!r}'
+    info = a('shell', 'getprop ro.product.model; getprop ro.product.device; cat /sys/devices/soc0/soc_id')
+    assert info.stdout.split() == [b'PBAM00', b'PBAM00', b'338'], 'target identity mismatch'
     bid = a('shell', 'cat /proc/sys/kernel/random/boot_id').stdout.decode().strip()
     assert re.fullmatch(r'[0-9a-f-]{36}', bid), bid
     return bid
@@ -64,12 +75,15 @@ def identity():
 def snapshot(name):
     out = D / name
     out.mkdir()
-    names = a('shell', 'ls -1 /sys/fs/pstore', check=False)
+    mounts = a('shell', 'cat /proc/mounts').stdout.splitlines()
+    assert any(row.split()[1:3] == [b'/sys/fs/pstore', b'pstore'] for row in mounts)
+    names = a('shell', 'ls -1 /sys/fs/pstore')
     hashes = {}
     if names and names.returncode == 0:
         for n in sorted(x.strip() for x in names.stdout.decode().splitlines() if x.strip()):
             assert re.fullmatch(r'dmesg-ramoops-\d+', n), n
             data = a('exec-out', f'cat /sys/fs/pstore/{n}', timeout=20).stdout
+            assert data and not data.startswith(b'cat:'), n
             (out / n).write_bytes(data)
             hashes[n] = hashlib.sha256(data).hexdigest()
     (out / 'hashes.json').write_text(json.dumps(hashes, indent=2), encoding='utf-8')
@@ -86,23 +100,36 @@ def usb_watcher(baseline_ports, log_path):
         if port:
             usb_result['found_port'] = port
             print(f'USB_SERIAL_PORT_FOUND={port}', flush=True)
-            cap = usbmon.capture_serial(port, log_path, stop_usb, send_cmd='s', duration=max(5.0, t_end - time.monotonic()))
+            cap = usbmon.capture_serial(port, log_path, stop_usb, send_cmd='t' if tag == 'v370' else 's', duration=max(5.0, t_end - time.monotonic()))
             usb_result.update(cap)
             break
         time.sleep(0.4)
 
 try:
-    a('shell', 'getprop ro.product.model; getprop ro.product.device; cat /sys/devices/soc0/soc_id')
     old = identity()
     summary['pre_boot_id'] = old
     before = snapshot('pstore-before')
     summary['pstore_before'] = before
-    baseline_src = E / 'v367' / 'summary.json'
-    if baseline_src.exists():
-        baseline = json.loads(baseline_src.read_text(encoding='utf-8')).get('pstore_after', {})
-        for k, h in baseline.items():
-            if k != 'dmesg-ramoops-0' and k in before:
-                assert before[k] == h, ('protected baseline mismatch', k)
+    previous = 'v369' if tag == 'v370' else 'v368'
+    baseline = json.loads((E / previous / 'summary.json').read_text(encoding='utf-8'))
+    assert baseline['serial'] == SERIAL and baseline['post_boot_id'] == old
+    assert before == baseline['pstore_after'] and 'dmesg-ramoops-0' in before
+    # R6515: cold power loss cleared volatile records. Verify both surviving
+    # archives; an absent live slot must never be reported as a live match.
+    history = {}
+    for v, phase in [('v357', 'after'), ('v358', 'before')]:
+        record = json.loads((E / v / 'summary.json').read_text(encoding='utf-8'))
+        assert record['serial'] == SERIAL
+        for i in range(1, 7):
+            key = f'dmesg-ramoops-{i}'
+            raw = (E / v / f'pstore-{phase}' / key).read_bytes()
+            digest = hashlib.sha256(raw).hexdigest()
+            assert raw and digest == record[f'pstore_{phase}'][key]
+            assert history.setdefault(key, digest) == digest
+            if key in before:
+                assert before[key] == digest
+    summary['protected_archive_sha256'] = history
+    summary['absent_before'] = sorted(history.keys() - before.keys())
     for n, h in before.items():
         p = D / 'pstore-before' / n
         assert hashlib.sha256(p.read_bytes()).hexdigest() == h, ('archive mismatch', n)
@@ -111,12 +138,12 @@ try:
     with (D / 'pstore-before' / 'hashes.json').open('r+b') as saved:
         os.fsync(saved.fileno())
     assert hashlib.sha256(image.read_bytes()).hexdigest() == audit['boot_sha256']
-    summary['offline_candidate_identity_audit'] = 'v369-final-candidate-audit.json'
-    summary['protected_baseline_verified'] = True
-    summary['baseline_source'] = 'v367/summary.json'
-    summary['previous_candidate_hash_from_history'] = '7819c440f4b1a613443d57105bb302ab1905e6f2ffbed29d9235c150f22b3f51'
+    summary['offline_candidate_identity_audit'] = f'{tag}-final-candidate-audit.json'
+    summary['baseline_source'] = f'{previous}/summary.json'
+    summary['previous_candidate_hash_from_history'] = baseline['image_sha256']
+    assert usbmon.find_pbam_com_port(set()) is None, 'unexpected live XNU serial port'
     assert identity() == old, 'boot changed during preflight'
-    a('shell', 'rm -f /sys/fs/pstore/dmesg-ramoops-0', check=False)
+    a('shell', 'rm -f /sys/fs/pstore/dmesg-ramoops-0')
     print('PRE_BOOT_ID=' + old, flush=True)
     print('IMAGE_SHA256=' + summary['image_sha256'], flush=True)
     with image.open('rb') as src:
@@ -132,7 +159,6 @@ try:
     summary['write_returned_success'] = True
 
     baseline_ports = set(usbmon.list_com_ports().keys())
-    usb_log = R / 'out' / 'live' / f'{tag}-usb-serial.log'
     wt = threading.Thread(target=usb_watcher, args=(baseline_ports, usb_log), daemon=True)
     wt.start()
 
@@ -167,6 +193,8 @@ try:
         summary['pstore_after'] = after
         protected = {n: h for n, h in before.items() if n != 'dmesg-ramoops-0'}
         summary['protected_logs_equal'] = {n: after.get(n) == h for n, h in protected.items()}
+        summary['absent_after'] = sorted(history.keys() - after.keys())
+        assert summary['absent_after'] == summary['absent_before'], 'protected slot inventory changed'
         assert all(summary['protected_logs_equal'].values()), 'protected logs changed; inspect archive, no retry'
         if 'dmesg-ramoops-0' in after:
             raw = (D / 'pstore-after' / 'dmesg-ramoops-0').read_bytes()
@@ -179,7 +207,7 @@ try:
         else:
             rel_t = 'MISSING_SLOT0'
         a('shell', 'dmesg', timeout=15)
-        outcome = f"刷写命令返回成功，{summary['return_seconds']}秒检测到新Recovery boot_id={new}，日志{rel_t}，USB串口={usb_result}；保护日志逐文件相同={all(summary['protected_logs_equal'].values())}；具体运行阶段待解析"
+        outcome = f"刷写命令返回成功，{summary['return_seconds']}秒检测到新Recovery boot_id={new}，日志{rel_t}，USB串口={usb_result}；主机历史保护槽核验6个，机上保护文件比对一致{len(protected)}个；具体运行阶段待解析"
 except BaseException as ex:
     stop_usb[0] = True
     summary['error'] = repr(ex)
