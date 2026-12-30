@@ -1,0 +1,30 @@
+[Defines]
+  INF_VERSION = 0x0001001B
+  BASE_NAME = NativeBootProbe
+  FILE_GUID = 8dbf1b2a-fc70-4d83-9430-7d06545341a6
+  MODULE_TYPE = DXE_DRIVER
+  VERSION_STRING = 0.1
+  ENTRY_POINT = NativeBootProbeEntry
+[Sources]
+  NativeBootProbe.c
+[Packages]
+  MdePkg/MdePkg.dec
+  UniXNUPkg/UniXNUPkg.dec
+[LibraryClasses]
+  UefiDriverEntryPoint
+  UefiBootServicesTableLib
+  MemoryAllocationLib
+  BaseMemoryLib
+  DxeServicesLib
+  UniXNULib
+[Protocols]
+  gEfiBlockIoProtocolGuid
+  gEfiDiskIoProtocolGuid
+  gUniXNULoaderProtocolGuid
+  gEfiLoadedImageProtocolGuid
+  gEfiSimpleFileSystemProtocolGuid
+[Depex]
+  TRUE
+
+[BuildOptions]
+  GCC:*_CLANGPDB_AARCH64_CC_FLAGS = -I$(WORKSPACE)/HistoricalPackage/UniXNUPkg/Library/UniXNULib

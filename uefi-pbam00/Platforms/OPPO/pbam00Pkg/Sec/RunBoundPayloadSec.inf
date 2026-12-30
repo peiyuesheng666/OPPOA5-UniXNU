@@ -1,0 +1,41 @@
+[Defines]
+  INF_VERSION = 1.30
+  BASE_NAME = RunBoundPayloadSec
+  FILE_GUID = e21b2c3c-6440-4dd0-9984-11cdb9e55766
+  MODULE_TYPE = SEC
+  VERSION_STRING = 0.1
+[Sources.AARCH64]
+  BoardEntry.S
+  RunBoundPayloadSec.c
+  BoardMmu.c
+  NativeImageBoundSec.c
+  ../Library/MemoryMapLib/RunBoundPayload.c
+  ../Library/MemoryMapLib/StandardPayload.c
+  ../Library/MemoryMapLib/NativeImagePayload.c
+  ../Library/MemoryMapLib/NativeImagePayloadMmu.c
+  ../Library/MemoryMapLib/NativeImageRun.c
+  ../Library/MemoryMapLib/NativeImageHandoff.c
+  ../Library/MemoryMapLib/NativeImageSource.c
+  ../Library/MemoryMapLib/NativeImageHob.c
+  ../Library/MemoryMapLib/Handoff.c
+  ../Library/MemoryMapLib/MemoryGuard.c
+[Packages]
+  MdePkg/MdePkg.dec
+  EmbeddedPkg/EmbeddedPkg.dec
+  UefiCpuPkg/UefiCpuPkg.dec
+[LibraryClasses]
+  HobLib
+  PrePiLib
+  StackCheckLib
+  MemoryAllocationLib
+  PrePiHobListPointerLib
+  BaseMemoryLib
+  BaseLib
+  ArmLib
+  ArmMmuLib
+  FdtLib
+[Guids]
+  gFdtHobGuid
+
+[BuildOptions]
+  GCC:*_*_AARCH64_CC_FLAGS = -DPBAM_IMAGE_RESERVE -DPBAM_RUN_BOUND_PAYLOAD -I$(WORKSPACE)/Platforms/OPPO/pbam00Pkg/Sec -I/root/pbam00-build/cfb93724a06ff86ff5ba971413368a7809ee42a5/MdePkg/Library/BaseFdtLib -I/root/pbam00-build/cfb93724a06ff86ff5ba971413368a7809ee42a5/MdePkg/Library/BaseFdtLib/libfdt/libfdt

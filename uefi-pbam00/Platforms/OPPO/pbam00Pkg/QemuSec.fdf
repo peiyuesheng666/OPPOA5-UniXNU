@@ -1,0 +1,51 @@
+# QEMU virt test RAM only. Not PBAM00 physical addresses.
+[FD.QemuSec]
+BaseAddress = 0x47000000
+Size = 0xe0000
+ErasePolarity = 1
+BlockSize = 0x1000
+NumBlocks = 0xe0
+0x0|0xe0000
+FV = SecFv
+
+[FV.SecFv]
+FvAlignment = 16
+ERASE_POLARITY = 1
+MEMORY_MAPPED = TRUE
+READ_ENABLED_CAP = TRUE
+READ_STATUS = TRUE
+INF Platforms/OPPO/pbam00Pkg/Sec/PbamSec.inf
+INF MdeModulePkg/Core/Dxe/DxeMain.inf
+INF ArmPkg/Drivers/CpuDxe/CpuDxe.inf
+INF MdeModulePkg/Core/RuntimeDxe/RuntimeDxe.inf
+INF Platforms/OPPO/pbam00Pkg/Drivers/HandoffDxe/HandoffDxe.inf
+INF Platforms/OPPO/pbam00Pkg/Applications/PbamProbe/PbamProbe.inf
+INF UniXNUPkg/Application/UniXNU/UniXNU.inf
+INF DarwinBootPkg/Driver/DarwinBoot.inf
+
+[Rule.Common.SEC]
+  FILE SEC = $(NAMED_GUID) RELOCS_STRIPPED {
+    PE32 PE32 Align=Auto $(INF_OUTPUT)/$(MODULE_NAME).efi
+  }
+[Rule.Common.DXE_CORE]
+  FILE DXE_CORE = $(NAMED_GUID) {
+    PE32 PE32 $(INF_OUTPUT)/$(MODULE_NAME).efi
+  }
+[Rule.Common.DXE_DRIVER]
+  FILE DRIVER = $(NAMED_GUID) {
+    DXE_DEPEX DXE_DEPEX $(INF_OUTPUT)/$(MODULE_NAME).depex
+    PE32 PE32 $(INF_OUTPUT)/$(MODULE_NAME).efi
+  }
+[Rule.Common.UEFI_APPLICATION]
+  FILE APPLICATION = $(NAMED_GUID) {
+    PE32 PE32 $(INF_OUTPUT)/$(MODULE_NAME).efi
+  }
+[Rule.Common.UEFI_DRIVER]
+  FILE DRIVER = $(NAMED_GUID) {
+    PE32 PE32 $(INF_OUTPUT)/$(MODULE_NAME).efi
+  }
+[Rule.Common.DXE_RUNTIME_DRIVER]
+  FILE DRIVER = $(NAMED_GUID) {
+    DXE_DEPEX DXE_DEPEX $(INF_OUTPUT)/$(MODULE_NAME).depex
+    PE32 PE32 $(INF_OUTPUT)/$(MODULE_NAME).efi
+  }

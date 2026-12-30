@@ -1,0 +1,23 @@
+[Defines]
+  INF_VERSION = 1.30
+  BASE_NAME = ArchFoundationProbe
+  FILE_GUID = 98378085-76ca-4d6d-8b8b-d73283b34e3b
+  MODULE_TYPE = DXE_DRIVER
+  VERSION_STRING = 0.1
+  ENTRY_POINT = ArchFoundationEntry
+[Sources]
+  ArchFoundationProbe.c
+[Sources.AARCH64]
+  ArchFoundationTrap.S
+[Packages]
+  MdePkg/MdePkg.dec
+[LibraryClasses]
+  UefiDriverEntryPoint
+  UefiBootServicesTableLib
+  BaseLib
+  BaseMemoryLib
+  TimerLib
+[Protocols]
+  gEfiCpuArchProtocolGuid
+[Depex]
+  gEfiCpuArchProtocolGuid

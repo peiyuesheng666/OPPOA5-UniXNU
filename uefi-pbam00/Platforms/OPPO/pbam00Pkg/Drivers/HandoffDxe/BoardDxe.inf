@@ -1,0 +1,25 @@
+[Defines]
+  INF_VERSION = 1.30
+  BASE_NAME = BoardDxe
+  FILE_GUID = b97cf623-6b8a-4518-a53d-516d6b940906
+  MODULE_TYPE = DXE_DRIVER
+  VERSION_STRING = 0.1
+  ENTRY_POINT = HandoffMain
+[Sources]
+  BoardDxe.c
+[Packages]
+  MdePkg/MdePkg.dec
+[LibraryClasses]
+  UefiDriverEntryPoint
+  HobLib
+  BaseLib
+  BaseMemoryLib
+[Guids]
+  gFdtHobGuid
+  gFdtTableGuid
+[Protocols]
+  gEfiCpuArchProtocolGuid
+  gEfiRuntimeArchProtocolGuid
+  gEfiFirmwareVolume2ProtocolGuid
+[Depex]
+  gEfiCpuArchProtocolGuid AND gEfiRuntimeArchProtocolGuid

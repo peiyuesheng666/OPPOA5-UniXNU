@@ -1,0 +1,1 @@
+先读 docs/REQUIREMENTS.md。只用 Ubuntu-22.04 WSL 开发。新增用户要求追加到该文档。每轮实测（包括失败）执行 `python3 UniXNU-pbam00/scripts/report.py "[环境] 操作 — 实际结果及证据"`，注明模拟或真机；最近 50 轮及更早的历史分别见 UniXNU-pbam00/reports/TESTS.md 和 ARCHIVE.md。保留原始输出，不将构建或模拟成功写作手机启动。

@@ -1,0 +1,20 @@
+[Defines]
+  INF_VERSION = 0x0001001B
+  BASE_NAME = PbamProbe
+  FILE_GUID = a07015bb-b51c-4ea8-aee2-50c774a8d076
+  MODULE_TYPE = UEFI_APPLICATION
+  VERSION_STRING = 0.1
+  ENTRY_POINT = UefiMain
+[Sources]
+  PbamProbe.c
+[Packages]
+  MdePkg/MdePkg.dec
+[LibraryClasses]
+  UefiApplicationEntryPoint
+  BaseMemoryLib
+  PrintLib
+[Guids]
+  gFdtTableGuid
+
+[Protocols]
+  gEfiGraphicsOutputProtocolGuid

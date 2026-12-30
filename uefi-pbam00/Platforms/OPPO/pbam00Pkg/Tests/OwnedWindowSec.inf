@@ -1,0 +1,42 @@
+[Defines]
+  INF_VERSION = 1.30
+  BASE_NAME = OwnedWindowSec
+  FILE_GUID = ef0ab5c1-46a1-4f51-9ec8-0ae576c07cad
+  MODULE_TYPE = SEC
+  VERSION_STRING = 0.1
+[Sources.AARCH64]
+  ../Sec/BoardEntry.S
+  OwnedWindowSec.c
+  ../Sec/BoardMmu.c
+  ../Library/MemoryMapLib/OwnedRam.c
+  ../Library/MemoryMapLib/OwnedRamMmu.c
+  ../Library/MemoryMapLib/StandardPayload.c
+  ../Library/MemoryMapLib/NativeImagePayload.c
+  ../Library/MemoryMapLib/NativeImagePayloadMmu.c
+  ../Library/MemoryMapLib/NativeImageSource.c
+  ../Library/MemoryMapLib/NativeImageHob.c
+  ../Library/MemoryMapLib/Handoff.c
+  ../Library/MemoryMapLib/MemoryGuard.c
+[Packages]
+  MdePkg/MdePkg.dec
+  EmbeddedPkg/EmbeddedPkg.dec
+  UefiCpuPkg/UefiCpuPkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+
+[LibraryClasses]
+  HobLib
+  PrePiLib
+  StackCheckLib
+  MemoryAllocationLib
+  PrePiHobListPointerLib
+  BaseMemoryLib
+  BaseLib
+  ArmLib
+  ArmMmuLib
+  FdtLib
+[Guids]
+  gFdtHobGuid
+  gDxeMemoryProtectionSettingsGuid
+
+[BuildOptions]
+  GCC:*_CLANGPDB_AARCH64_CC_FLAGS = -DPBAM_QEMU_OWNED_WINDOW -I$(WORKSPACE)/Platforms/OPPO/pbam00Pkg/Sec -I/root/pbam00-build/cfb93724a06ff86ff5ba971413368a7809ee42a5/MdePkg/Library/BaseFdtLib -I/root/pbam00-build/cfb93724a06ff86ff5ba971413368a7809ee42a5/MdePkg/Library/BaseFdtLib/libfdt/libfdt

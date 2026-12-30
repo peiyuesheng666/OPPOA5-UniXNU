@@ -1,0 +1,31 @@
+{
+  "device_access": false,
+  "source_review_only": true,
+  "upstream_revision": "1ded1891385ff0417e654117a848ea19c556c5da",
+  "files": [
+    {
+      "path": "UniXNURamDiskDxe.c",
+      "url": "https://api.github.com/repos/UniXNU/UniXNU/contents/package/UniXNUPkg/Driver/UniXNURamDiskDxe/UniXNURamDiskDxe.c?ref=1ded1891385ff0417e654117a848ea19c556c5da",
+      "git_blob": "954100921f4c681ce6455137bc23e9bdf6f049da",
+      "sha256": "6f6432417d15d9ffa445796245609c9dea61f300ca027c17691064e6be42dd2a",
+      "bytes": 10302
+    },
+    {
+      "path": "UniXNURamDiskDxe.inf",
+      "url": "https://api.github.com/repos/UniXNU/UniXNU/contents/package/UniXNUPkg/Driver/UniXNURamDiskDxe/UniXNURamDiskDxe.inf?ref=1ded1891385ff0417e654117a848ea19c556c5da",
+      "git_blob": "1cf1f5c7fc4429af5009a00aea49a2415b6db2b7",
+      "sha256": "844b6538f609a43a4f3ec5c8f927feb13f588854054eb6a4f13a855653dbb76f",
+      "bytes": 740
+    },
+    {
+      "path": "LICENSE",
+      "url": "https://api.github.com/repos/UniXNU/UniXNU/contents/package/UniXNUPkg/Driver/UniXNURamDiskDxe/LICENSE?ref=1ded1891385ff0417e654117a848ea19c556c5da",
+      "git_blob": "df13dfe48db04be105e3f31219e9e53ff5ba5bcf",
+      "sha256": "2b031880c646006165194888f9814806719ab4c91c26d330c4eb71e1983f0187",
+      "bytes": 1884
+    }
+  ],
+  "inf_unchanged": true,
+  "license_unchanged": true,
+  "historical_has_mailbox": false
+}

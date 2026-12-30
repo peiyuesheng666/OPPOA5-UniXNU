@@ -1,0 +1,25 @@
+# Copy to local.toml (gitignored) to override machine-specific paths.
+# Environment variables supported by scripts/reproduce_v369.sh and scripts/pbam00/*.py:
+#   PBAM_BASE_XNU=/root/pbam00-build/xnu-19c3b8c28c31cb8130e034cfb5df6bf9ba342d90
+#   PBAM_XNU_SRC=/root/pbam00-build/ios16-board-live-v1
+#   PBAM_XNU_DEPS=/root/oppo-a5-ios/xnu-deps
+#   PBAM_TMPDIR=/root/pbam00-build/.tmp
+#   PBAM_STOCK_KC=/path/to/out/8792/20D47/stock.arm64
+#   PBAM_EMIT_PRELINK=/path/to/XnuPrelink/emit_prelink.py
+#   PBAM_UNIXNU_RAMDISK_PY=/path/to/UniXNU/scripts/unixnu/ramdisk.py
+#   PBAM_TIANO_COMPRESS=/path/to/TianoCompress
+
+[[source]]
+kind = "refer"
+name = "xnu"
+local = "/root/pbam00-build/xnu-19c3b8c28c31cb8130e034cfb5df6bf9ba342d90"
+
+[[source]]
+kind = "kit"
+name = "XnuPrelink"
+local = "./refs/XnuPrelink-c9082c97af3e5445dbce5e1739d24dfa225c0042"
+
+[[source]]
+kind = "package"
+name = "UniXNU"
+local = "./refs/unixnu-src"

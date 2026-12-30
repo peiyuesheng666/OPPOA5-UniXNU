@@ -1,0 +1,19 @@
+# Standard integration metadata, not permission to package or boot a phone image.
+# FD base/size match the existing bounded diagnostic layout. Standard BootShim,
+# initrd ownership/FDT bridge and upstream CLI profile remain unqualified.
+[boot_shim]
+requires_kernel_header = true
+
+[uefi_fd]
+base = 0x20000000
+size = 0x000e0000
+[boot_image_kernel]
+kernel_compression = "gzip"
+append_dtb = true
+
+[boot_image]
+header_version = 0
+base = 0x80000000
+kernel_offset = 0x00008000
+tags_offset = 0x00000100
+pagesize = 2048

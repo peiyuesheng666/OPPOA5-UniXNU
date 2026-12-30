@@ -1,0 +1,191 @@
+"""Pure Win32 COM port R/W monitor for PBAM00 XNU USB CDC-ACM (VID_0525&PID_A4A7).
+Zero external pip packages required; uses ctypes + winreg + CreateFileW/ReadFile/WriteFile.
+Does NOT purge early boot logs on open, and polls <log>.cmd for interactive commands.
+"""
+import ctypes
+from ctypes import wintypes
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+import winreg
+
+NO_WIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+GENERIC_READ = 0x80000000
+GENERIC_WRITE = 0x40000000
+OPEN_EXISTING = 3
+INVALID_HANDLE_VALUE = wintypes.HANDLE(-1).value
+
+
+class DCB(ctypes.Structure):
+    _fields_ = [
+        ("DCBlength", wintypes.DWORD),
+        ("BaudRate", wintypes.DWORD),
+        ("fBits", wintypes.DWORD),
+        ("wReserved", wintypes.WORD),
+        ("XonLim", wintypes.WORD),
+        ("XoffLim", wintypes.WORD),
+        ("ByteSize", wintypes.BYTE),
+        ("Parity", wintypes.BYTE),
+        ("StopBits", wintypes.BYTE),
+        ("XonChar", ctypes.c_char),
+        ("XoffChar", ctypes.c_char),
+        ("ErrorChar", ctypes.c_char),
+        ("EofChar", ctypes.c_char),
+        ("EvtChar", ctypes.c_char),
+        ("wReserved1", wintypes.WORD),
+    ]
+
+
+class COMMTIMEOUTS(ctypes.Structure):
+    _fields_ = [
+        ("ReadIntervalTimeout", wintypes.DWORD),
+        ("ReadTotalTimeoutMultiplier", wintypes.DWORD),
+        ("ReadTotalTimeoutConstant", wintypes.DWORD),
+        ("WriteTotalTimeoutMultiplier", wintypes.DWORD),
+        ("WriteTotalTimeoutConstant", wintypes.DWORD),
+    ]
+
+
+k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+k32.CreateFileW.restype = wintypes.HANDLE
+k32.CreateFileW.argtypes = [
+    wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+    ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
+]
+k32.SetCommState.argtypes = [wintypes.HANDLE, ctypes.POINTER(DCB)]
+k32.GetCommState.argtypes = [wintypes.HANDLE, ctypes.POINTER(DCB)]
+k32.SetCommTimeouts.argtypes = [wintypes.HANDLE, ctypes.POINTER(COMMTIMEOUTS)]
+k32.ReadFile.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p]
+k32.WriteFile.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p]
+k32.CloseHandle.argtypes = [wintypes.HANDLE]
+k32.EscapeCommFunction.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+
+
+def list_com_ports() -> dict[str, str]:
+    ports = {}
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DEVICEMAP\SERIALCOMM") as key:
+            i = 0
+            while True:
+                try:
+                    name, val, _ = winreg.EnumValue(key, i)
+                    ports[str(val)] = str(name)
+                    i += 1
+                except OSError:
+                    break
+    except OSError:
+        pass
+    return ports
+
+
+def find_pbam_com_port(baseline_ports: set[str]) -> str | None:
+    cur = list_com_ports()
+    usbser_ports = sorted(p for p, dev in cur.items() if "usbser" in dev.lower())
+    for p in usbser_ports:
+        if p not in baseline_ports:
+            return p
+    if usbser_ports:
+        return usbser_ports[0]
+    new_ports = sorted(p for p in cur if p not in baseline_ports)
+    if new_ports:
+        return new_ports[0]
+    return None
+
+
+def capture_serial(port: str, log_path: Path, stop_flag: list[bool], send_cmd: str | None = None, duration: float = 480.0) -> dict:
+    info = {"port": port, "bytes": 0, "opened": False, "error": None}
+    cmd_file = log_path.with_suffix(".cmd")
+    path = f"\\\\.\\{port}"
+    h = k32.CreateFileW(path, GENERIC_READ | GENERIC_WRITE, 0, None, OPEN_EXISTING, 0, None)
+    if h == INVALID_HANDLE_VALUE:
+        info["error"] = f"CreateFileW failed err={ctypes.get_last_error()}"
+        return info
+    try:
+        dcb = DCB()
+        dcb.DCBlength = ctypes.sizeof(DCB)
+        if k32.GetCommState(h, ctypes.byref(dcb)):
+            dcb.BaudRate = 115200
+            dcb.ByteSize = 8
+            dcb.Parity = 0
+            dcb.StopBits = 0
+            dcb.fBits = 0x00000001 | 0x00000010  # fBinary | fDtrControl=ENABLE
+            k32.SetCommState(h, ctypes.byref(dcb))
+        to = COMMTIMEOUTS(20, 0, 80, 0, 200)
+        k32.SetCommTimeouts(h, ctypes.byref(to))
+        k32.EscapeCommFunction(h, 5)  # SETDTR
+        k32.EscapeCommFunction(h, 3)  # SETRTS
+        # NOTE: intentionally NO PurgeComm so early boot printf buffer is preserved!
+        info["opened"] = True
+
+        buf = ctypes.create_string_buffer(4096)
+        read_n = wintypes.DWORD(0)
+        sent_status = False
+        t0 = time.monotonic()
+        with log_path.open("ab") as lf:
+            while not stop_flag[0] and (time.monotonic() - t0) < duration:
+                if not sent_status and (time.monotonic() - t0) > 1.2:
+                    sent_status = True
+                    cmd = ((send_cmd or "s") + "\r\n").encode("ascii")
+                    wn = wintypes.DWORD(0)
+                    k32.WriteFile(h, cmd, len(cmd), ctypes.byref(wn), None)
+                # Poll interactive command drop-file
+                if cmd_file.exists():
+                    try:
+                        raw_cmd = cmd_file.read_text("utf-8", errors="replace")
+                        if raw_cmd.strip():
+                            cmd_file.unlink(missing_ok=True)
+                            for ln in raw_cmd.splitlines():
+                                ln = ln.strip()
+                                if ln:
+                                    payload = (ln + "\r\n").encode("ascii", errors="ignore")
+                                    wn = wintypes.DWORD(0)
+                                    k32.WriteFile(h, payload, len(payload), ctypes.byref(wn), None)
+                                    lf.write(f"\n>>> CMD: {ln}\n".encode("utf-8"))
+                                    lf.flush()
+                    except OSError:
+                        pass
+                ok = k32.ReadFile(h, buf, len(buf), ctypes.byref(read_n), None)
+                if not ok:
+                    err = ctypes.get_last_error()
+                    info["error"] = f"ReadFile ended err={err}"
+                    break
+                if read_n.value > 0:
+                    chunk = buf.raw[: read_n.value]
+                    lf.write(chunk)
+                    lf.flush()
+                    info["bytes"] += len(chunk)
+                else:
+                    time.sleep(0.03)
+    finally:
+        k32.CloseHandle(h)
+    return info
+
+
+def main():
+    out_log = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("out/live/v364-usb-serial.log")
+    timeout_s = float(sys.argv[2]) if len(sys.argv) > 2 else 120.0
+    out_log.parent.mkdir(parents=True, exist_ok=True)
+    baseline = set(list_com_ports().keys())
+    print(f"BASELINE_COM_PORTS={sorted(baseline)}", flush=True)
+    deadline = time.monotonic() + timeout_s
+    port = None
+    while time.monotonic() < deadline:
+        port = find_pbam_com_port(baseline)
+        if port:
+            break
+        time.sleep(0.5)
+    if not port:
+        print("NO_PBAM_COM_PORT_FOUND", flush=True)
+        return 1
+    print(f"FOUND_PORT={port}", flush=True)
+    stop = [False]
+    res = capture_serial(port, out_log, stop, send_cmd="s", duration=max(10.0, deadline - time.monotonic()))
+    print(json.dumps(res, ensure_ascii=False), flush=True)
+    return 0 if res.get("opened") else 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

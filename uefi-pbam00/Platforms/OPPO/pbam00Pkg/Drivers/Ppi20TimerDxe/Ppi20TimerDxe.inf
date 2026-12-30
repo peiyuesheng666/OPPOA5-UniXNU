@@ -1,0 +1,40 @@
+[Defines]
+  INF_VERSION = 1.30
+  BASE_NAME = PbamTimerDxe
+  FILE_GUID = 57cdc667-5280-4acf-a74f-747e0be4f0f0
+  MODULE_TYPE = DXE_DRIVER
+  VERSION_STRING = 0.1
+  ENTRY_POINT = PbamTimerDxeEntry
+[Sources]
+  Ppi20TimerDxe.c
+  ../../Library/MemoryMapLib/Ppi20TimerNative.c
+  ../../Library/MemoryMapLib/Ppi20TimerArch.c
+  ../../Library/MemoryMapLib/Ppi20TimerArchAarch64.c
+  ../../Library/MemoryMapLib/Ppi20TimerService.c
+  ../../Library/MemoryMapLib/TimerCadence.c
+  ../../Library/MemoryMapLib/Ppi20PriorityIsolation.c
+  ../../Library/MemoryMapLib/Ppi20TimerMapping.c
+  ../../Library/MemoryMapLib/Ppi20TimerObservationMapping.c
+  ../../Library/MemoryMapLib/GicRuntimeBinding.c
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  EmbeddedPkg/EmbeddedPkg.dec
+  UefiCpuPkg/UefiCpuPkg.dec
+[LibraryClasses]
+  UefiDriverEntryPoint
+  HobLib
+  BaseLib
+  BaseMemoryLib
+  ArmMmuLib
+  FdtLib
+[Guids]
+  gFdtHobGuid
+[Protocols]
+  gEfiCpuArchProtocolGuid
+  gEfiTimerArchProtocolGuid
+  gHardwareInterruptProtocolGuid
+[Depex]
+  gEfiCpuArchProtocolGuid
+[BuildOptions]
+  GCC:DEBUG_GCCNOLTO_AARCH64_CC_FLAGS = -DPBAM_NATIVE_PERIODIC_TIMER -O2 -mgeneral-regs-only -mstrict-align

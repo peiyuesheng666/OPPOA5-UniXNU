@@ -1,0 +1,19 @@
+# User-supplied proprietary and copyrighted external inputs.
+# This repository contains NO Apple or vendor binaries, firmware, IPSWs, or kernelcaches.
+# Place local copies outside Git (for example under ignored out/ or refs/).
+
+# 1. Official Apple iOS 16.3 (20D47) Restore IPSW / extracted kernelcache (arm64)
+#    Expected local path: out/8792/20D47/stock.arm64 (approx. 49 MiB)
+#    Used as read-only input by scripts/pbam00/v360_prelink.py (never modified in place).
+
+# 2. Official Apple iOS 16.3 (20D47) OS & SystemOS root images
+#    Flashed directly to device userdata partition; never committed to Git.
+
+# 3. iPhoneOS16.5.xnu.sdk + LLVM 20 cross-toolchain dependencies
+#    Expected local path: /root/oppo-a5-ios/xnu-deps/sdk/iPhoneOS16.5.xnu.sdk
+
+# 4. OPPO A5 (PBAM00) A35 stock boot.img and vendor firmware inputs
+#    Used for Android boot v0 layout, AVB metadata verification, and hardware bring-up reference.
+
+# 5. Host TianoCompress binary (built from EDK2 BaseTools)
+#    Expected via PBAM_TIANO_COMPRESS or out/test-logs/*/tools/TianoCompress

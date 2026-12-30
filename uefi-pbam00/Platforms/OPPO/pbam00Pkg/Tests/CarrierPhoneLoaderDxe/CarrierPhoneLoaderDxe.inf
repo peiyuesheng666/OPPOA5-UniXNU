@@ -1,0 +1,28 @@
+[Defines]
+  INF_VERSION = 1.30
+  BASE_NAME = CarrierPhoneLoaderDxe
+  FILE_GUID = d7182f2a-2eb7-418f-9867-4ba9da19e092
+  MODULE_TYPE = DXE_DRIVER
+  VERSION_STRING = 0.1
+  ENTRY_POINT = CarrierPhoneLoaderEntry
+[Sources]
+  CarrierPhoneLoaderDxe.c
+[Packages]
+  MdePkg/MdePkg.dec
+  UniXNUPkg/UniXNUPkg.dec
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  MemoryAllocationLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+[Guids]
+  gEfiFileInfoGuid
+[Protocols]
+  gUniXNULoaderProtocolGuid
+  gEfiBlockIoProtocolGuid
+  gEfiSimpleFileSystemProtocolGuid
+[Depex]
+  TRUE
+[BuildOptions]
+  GCC:DEBUG_GCCNOLTO_AARCH64_CC_FLAGS = -DPBAM_PHONE_LOADER_DIAGNOSTIC -O2 -mgeneral-regs-only -mstrict-align

@@ -1,0 +1,26 @@
+[Defines]
+  INF_VERSION = 1.30
+  BASE_NAME = PbamSec
+  FILE_GUID = 3eb94f07-2e87-468b-a1b9-bd68e94d3e79
+  MODULE_TYPE = SEC
+  VERSION_STRING = 0.1
+[Sources.AARCH64]
+  Entry.S
+  Sec.c
+  Mmu.c
+[Packages]
+  MdePkg/MdePkg.dec
+  EmbeddedPkg/EmbeddedPkg.dec
+  UefiCpuPkg/UefiCpuPkg.dec
+[LibraryClasses]
+  HobLib
+  PrePiLib
+  StackCheckLib
+  MemoryAllocationLib
+  PrePiHobListPointerLib
+  BaseMemoryLib
+  BaseLib
+  ArmLib
+  ArmMmuLib
+[Guids]
+  gFdtHobGuid

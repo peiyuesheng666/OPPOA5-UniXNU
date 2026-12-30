@@ -1,0 +1,89 @@
+/dts-v1/;
+
+/*
+ * OPPO A5 (PBAM00 / Qualcomm SDM450) — UniXNU Format 2 board DTS summary.
+ *
+ * Authoritative runtime Apple Device Tree used by v369 is the compiled ADT
+ * at dts/pbam_iphonex.adt (SHA256: f4ce0d99f8e9913bae19158dc795970ca46b18c776a561e9b386552b9127042c),
+ * generated with iPhone X (iPhone10,6 / D221) identity for gesture UI and built
+ * from PBAM00 hardware resources documented in UniXNU-pbam00/dts/.
+ */
+
+/ {
+	model = "OPPO A5 (PBAM00, Qualcomm SDM450)";
+	compatible = "oppo,pbam00", "qcom,sdm450";
+	#address-cells = <2>;
+	#size-cells = <2>;
+
+	cpus {
+		#address-cells = <1>;
+		#size-cells = <0>;
+		cpu@0   { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <0x000>; enable-method = "psci"; };
+		cpu@1   { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <0x001>; enable-method = "psci"; };
+		cpu@2   { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <0x002>; enable-method = "psci"; };
+		cpu@3   { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <0x003>; enable-method = "psci"; };
+		cpu@100 { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <0x100>; enable-method = "psci"; };
+		cpu@101 { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <0x101>; enable-method = "psci"; };
+		cpu@102 { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <0x102>; enable-method = "psci"; };
+		cpu@103 { device_type = "cpu"; compatible = "arm,cortex-a53"; reg = <0x103>; enable-method = "psci"; };
+	};
+
+	soc {
+		compatible = "simple-bus";
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges = <0 0 0 0xffffffff>;
+
+		intc: interrupt-controller@b000000 {
+			compatible = "arm,gic-400";
+			interrupt-controller;
+			#interrupt-cells = <3>;
+			reg = <0x0b000000 0x1000>, <0x0b002000 0x2000>;
+		};
+
+		/* Touch controller: sec-s6d7at0@48 on BLSP1 QUP3 I2C */
+		i2c_touch: i2c@78b7000 {
+			compatible = "qcom,i2c-qup-v2.2.1";
+			reg = <0x078b7000 0x600>;
+			status = "okay";
+
+			touchscreen@48 {
+				compatible = "samsung,sec-s6d7at0-ts";
+				reg = <0x48>;
+				status = "okay";
+			};
+		};
+
+		/* USB DWC3 CDC-ACM debug console (COM29) */
+		usb@7000000 {
+			compatible = "snps,dwc3";
+			reg = <0x07000000 0xcc00>;
+			status = "okay";
+		};
+
+		qusb_phy: phy@79000 {
+			compatible = "qcom,sdm450-qusb2-phy";
+			reg = <0x00079000 0x180>;
+			status = "okay";
+		};
+
+		/* MDSS / Display panel: 720x1520 */
+		mdss@1a00000 {
+			compatible = "qcom,mdss_mdp";
+			reg = <0x01a00000 0x90000>;
+			status = "okay";
+		};
+
+		/* eMMC storage controller */
+		sdhci@7824900 {
+			compatible = "qcom,sdhci-msm-v4";
+			reg = <0x07824900 0x500>;
+			status = "okay";
+		};
+	};
+
+	buttons {
+		/* iPhone X gesture layout: no physical menu/home button */
+		home-button-type = <2>;
+	};
+};

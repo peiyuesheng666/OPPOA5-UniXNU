@@ -1,0 +1,35 @@
+[Defines]
+  INF_VERSION = 1.30
+  BASE_NAME = BoardDarwinDxe
+  FILE_GUID = b97cf623-6b8a-4518-a53d-516d6b940906
+  MODULE_TYPE = DXE_DRIVER
+  VERSION_STRING = 0.1
+  ENTRY_POINT = HandoffMain
+[Sources]
+  BoardDxe.c
+  ../../Library/ReadOnlyVolumeLib/ReadOnlyVolume.c
+[Packages]
+  MdePkg/MdePkg.dec
+  UniXNUPkg/UniXNUPkg.dec
+[LibraryClasses]
+  UefiDriverEntryPoint
+  HobLib
+  BaseLib
+  BaseMemoryLib
+  MemoryAllocationLib
+[Guids]
+  gFdtHobGuid
+  gFdtTableGuid
+  gEfiFileInfoGuid
+[Protocols]
+  gEfiGraphicsOutputProtocolGuid
+  gUniXNULoaderProtocolGuid
+  gEfiSimpleFileSystemProtocolGuid
+  gEfiCpuArchProtocolGuid
+  gEfiRuntimeArchProtocolGuid
+  gEfiFirmwareVolume2ProtocolGuid
+[Depex]
+  gEfiCpuArchProtocolGuid AND gEfiRuntimeArchProtocolGuid
+
+[BuildOptions]
+  GCC:*_*_*_CC_FLAGS = -DPBAM_DARWIN_STAGE

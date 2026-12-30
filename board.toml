@@ -1,0 +1,79 @@
+schema_version = 2
+
+[board]
+name = "pbam00"
+soc = "SDM450"
+os_profile = "ios-16.3-20D47"
+description = "OPPO A5 (PBAM00 / Qualcomm SDM450, 8x Cortex-A53, 4 GiB RAM)"
+kit = "pbam00"
+
+[arch]
+page_size = 4096
+
+[components]
+include = [
+  "ArmDTPlatform",
+  "ArmCpu",
+  "SoftwareAES",
+  "XnuPrelink",
+  "DarwinBoot",
+  "GopFramebuffer",
+  "AppleKeyStoreState",
+]
+
+[kernel]
+defconfig = "pbam00_defconfig"
+patch_series = ["device:patches/xnu/series"]
+
+[kernel.prelink]
+tool = "kits/XnuPrelink/emit_prelink.py"
+kernel = "BUILD/obj/DEVELOPMENT_ARM64_PBAM00/mach.development.pbam00"
+slide = "0x4000000"
+roots = [
+  "com.apple.kec.pthread",
+  "com.apple.kec.corecrypto",
+  "com.apple.kext.CoreTrust",
+  "com.apple.iokit.IOStorageFamily",
+  "com.apple.filesystems.hfs.kext",
+  "com.apple.iokit.IOSurface",
+  "com.apple.filesystems.apfs",
+  "com.apple.AppleFSCompression.AppleFSCompressionTypeZlib",
+  "com.apple.kec.Compression",
+  "com.apple.iokit.IOHIDFamily",
+  "com.apple.iokit.IOHIDEventDriver",
+  "com.apple.iokit.IOHIDEventDriverSafeBoot",
+]
+extra_args = []
+
+[device_tree]
+source = "device:dts/pbam00.dts"
+
+[firmware]
+config = "pbam00"
+dsc = "uefi-pbam00/Platforms/OPPO/pbam00Pkg/pbam00.dsc"
+fd = "Build/pbam00Pkg/{target}_CLANGPDB/FV/SILICIUM_UEFI.fd"
+packages = ["{uefi}", "{tree}/package", "{tree}/drivers/DarwinBoot", "{edk2}"]
+
+[bootimg.image]
+base = 0x80000000
+pagesize = 2048
+header_version = 0
+embed_ramdisk_in_kernel = true
+ramdisk_compression = "uefi-chunks"
+
+[payload]
+volume = "PBAMPLK"
+size_mib = 64
+loader = "firmware"
+title = "PBAM00 iOS16"
+kernel_args = ["-v"]
+
+[payload.adt]
+file = "dts/pbam_iphonex.adt"
+sha256 = "f4ce0d99f8e9913bae19158dc795970ca46b18c776a561e9b386552b9127042c"
+product = "iPhone10,6"
+device_class = "D221"
+home_button_type = 2
+
+[package.defconfig]
+"ios-16.3-20D47" = "pbam00_defconfig"

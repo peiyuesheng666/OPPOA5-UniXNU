@@ -1,0 +1,32 @@
+[Defines]
+  INF_VERSION = 1.30
+  BASE_NAME = HandoffDxe
+  FILE_GUID = b97cf623-6b8a-4518-a53d-516d6b940906
+  MODULE_TYPE = DXE_DRIVER
+  VERSION_STRING = 0.1
+  ENTRY_POINT = HandoffMain
+[Sources]
+  Handoff.c
+  Fixture.c
+[Packages]
+  MdePkg/MdePkg.dec
+  UniXNUPkg/UniXNUPkg.dec
+[LibraryClasses]
+  UefiDriverEntryPoint
+  HobLib
+  BaseLib
+  BaseMemoryLib
+[Guids]
+  gFdtHobGuid
+  gFdtTableGuid
+  gEfiFileInfoGuid
+[Protocols]
+  gEfiCpuArchProtocolGuid
+  gEfiRuntimeArchProtocolGuid
+  gEfiTimerArchProtocolGuid
+  gUniXNULoaderProtocolGuid
+  gEfiFirmwareVolume2ProtocolGuid
+  gEfiSimpleFileSystemProtocolGuid
+  gEfiSerialIoProtocolGuid
+[Depex]
+  gEfiCpuArchProtocolGuid AND gEfiRuntimeArchProtocolGuid

@@ -1,0 +1,38 @@
+[Defines]
+  INF_VERSION = 1.30
+  BASE_NAME = NativeImagePayloadSec
+  FILE_GUID = d314aa91-ce1d-42d6-b8b9-e0949907699a
+  MODULE_TYPE = SEC
+  VERSION_STRING = 0.1
+[Sources.AARCH64]
+  ../Sec/BoardEntry.S
+  NativeImagePayloadSec.c
+  ../Sec/BoardMmu.c
+  ../Library/MemoryMapLib/StandardPayload.c
+  ../Library/MemoryMapLib/NativeImagePayload.c
+  ../Library/MemoryMapLib/NativeImagePayloadMmu.c
+  ../Library/MemoryMapLib/NativeImageSource.c
+  ../Library/MemoryMapLib/NativeImageHob.c
+  ../Library/MemoryMapLib/Handoff.c
+  ../Library/MemoryMapLib/MemoryGuard.c
+[Packages]
+  MdePkg/MdePkg.dec
+  EmbeddedPkg/EmbeddedPkg.dec
+  UefiCpuPkg/UefiCpuPkg.dec
+
+[LibraryClasses]
+  HobLib
+  PrePiLib
+  StackCheckLib
+  MemoryAllocationLib
+  PrePiHobListPointerLib
+  BaseMemoryLib
+  BaseLib
+  ArmLib
+  ArmMmuLib
+  FdtLib
+[Guids]
+  gFdtHobGuid
+
+[BuildOptions]
+  GCC:*_CLANGPDB_AARCH64_CC_FLAGS = -DPBAM_QEMU_IMAGE_PAYLOAD -I$(WORKSPACE)/Platforms/OPPO/pbam00Pkg/Sec -I/root/pbam00-build/cfb93724a06ff86ff5ba971413368a7809ee42a5/MdePkg/Library/BaseFdtLib -I/root/pbam00-build/cfb93724a06ff86ff5ba971413368a7809ee42a5/MdePkg/Library/BaseFdtLib/libfdt/libfdt

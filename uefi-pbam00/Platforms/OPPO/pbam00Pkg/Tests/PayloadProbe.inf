@@ -1,0 +1,28 @@
+[Defines]
+  INF_VERSION = 0x0001001B
+  BASE_NAME = PayloadProbe
+  FILE_GUID = 55458765-6a23-4323-8e60-09bd75dab43d
+  MODULE_TYPE = DXE_DRIVER
+  VERSION_STRING = 0.1
+  ENTRY_POINT = PayloadProbeEntry
+[Sources]
+  PayloadProbe.c
+[Packages]
+  MdePkg/MdePkg.dec
+  UniXNUPkg/UniXNUPkg.dec
+[LibraryClasses]
+  UefiDriverEntryPoint
+  UefiBootServicesTableLib
+  MemoryAllocationLib
+  BaseMemoryLib
+  DxeServicesLib
+  UniXNULib
+[Protocols]
+  gEfiBlockIoProtocolGuid
+  gEfiDiskIoProtocolGuid
+  gEfiSimpleFileSystemProtocolGuid
+[Depex]
+  TRUE
+
+[BuildOptions]
+  GCC:*_CLANGPDB_AARCH64_CC_FLAGS = -I$(WORKSPACE)/HistoricalPackage/UniXNUPkg/Library/UniXNULib

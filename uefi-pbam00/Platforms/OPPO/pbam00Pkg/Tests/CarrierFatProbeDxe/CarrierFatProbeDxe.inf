@@ -1,0 +1,25 @@
+[Defines]
+  INF_VERSION = 1.30
+  BASE_NAME = CarrierFatProbeDxe
+  FILE_GUID = c6169710-0955-4f2a-9d5a-a3719752b3f0
+  MODULE_TYPE = DXE_DRIVER
+  VERSION_STRING = 0.1
+  ENTRY_POINT = CarrierFatProbeEntry
+[Sources]
+  CarrierFatProbeDxe.c
+[Packages]
+  MdePkg/MdePkg.dec
+[LibraryClasses]
+  BaseLib
+  MemoryAllocationLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+[Guids]
+  gEfiFileInfoGuid
+[Protocols]
+  gEfiBlockIoProtocolGuid
+  gEfiSimpleFileSystemProtocolGuid
+[Depex]
+  TRUE
+[BuildOptions]
+  GCC:DEBUG_GCCNOLTO_AARCH64_CC_FLAGS = -DPBAM_CARRIER_FAT_PROBE -O2 -mgeneral-regs-only -mstrict-align

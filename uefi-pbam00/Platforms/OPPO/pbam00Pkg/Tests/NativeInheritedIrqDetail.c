@@ -1,0 +1,159 @@
+/* SPDX-License-Identifier: BSD-2-Clause-Patent
+ * Explicit native read-only inherited-SPI inventory, not an IRQ/timer provider.
+ * No IAR/AIAR/EOI/security-group/enable/priority/timer/guard register writes.
+ * Distinct tags/semantics; replaces, never repeats, three prior diagnostic rows.
+ * 33 reads:11enable revalidation,11active summary,4pending,3priority,3target.
+ * Active summary is not full raw vector; allzero result covers every bank.
+ * No temporal stability/ownership/IRQ isolation is claimed.
+ */
+#if !defined(PBAM_NATIVE_IRQ_DETAIL) || defined(MDEPKG_NDEBUG)
+#error Native GIC diagnostic requires explicit DEBUG opt-in
+#endif
+#include <PiDxe.h>
+#include <Guid/FdtHob.h>
+#include <Library/HobLib.h>
+#include <Library/BaseLib.h>
+#include <Library/BaseMemoryLib.h>
+#include "../Sec/BoardLayout.h"
+#include "../Sec/DebugJournalDescriptor.h"
+#include "../Library/MemoryMapLib/GicObservationMapping.h"
+#include "../Library/MemoryMapLib/InheritedIrqDetail.h"
+#include "NativeInheritedIrqDetailJournal.h"
+static UINT64 ReadPar(UINTN va,BOOLEAN write) {
+ UINT64 par;
+ if(write)__asm__ volatile("at s1e1w,%0"::"r"(va):"memory");
+ else __asm__ volatile("at s1e1r,%0"::"r"(va):"memory");
+ __asm__ volatile("isb\n mrs %0,par_el1":"=r"(par)::"memory");return par;
+}
+static BOOLEAN IdentityPage(UINTN page,UINT64 attr,BOOLEAN write) {
+ UINT64 p=ReadPar(page,write);
+ return !(p&1) && (p&0x0000fffffffff000ULL)==page && (p>>56)==attr;
+}
+/* The source gate and SEC reserve/validate the fixed arena before MMU/DXE.
+ * Derive table bounds from that actual PHIT/resource/FDT allocation topology,
+ * not an arbitrary caller boolean/range. No EBS, allocation/free or lifetime
+ * transition is permitted between this check and observation completion. */
+static BOOLEAN OwnedBounds(CONST VOID **dt,UINTN *bytes,UINTN *top) {
+ EFI_HOB_HANDOFF_INFO_TABLE *hit=GetHobList();
+ UINTN start=(UINTN)hit;
+ if((start&7) || start<SEC_ARENA_BASE || start>SEC_TOP-SEC_STACK_SIZE-sizeof(*hit))return FALSE;
+ for(UINTN page=start&~0xfffULL;page<=((start+sizeof(*hit)-1)&~0xfffULL);page+=4096)
+  if(!IdentityPage(page,0xff,FALSE))return FALSE;
+ if(hit->Header.HobType!=EFI_HOB_TYPE_HANDOFF || hit->Header.HobLength!=sizeof(*hit) ||
+    hit->Version!=EFI_HOB_HANDOFF_TABLE_VERSION || hit->EfiMemoryBottom!=SEC_ARENA_BASE ||
+    hit->EfiMemoryTop!=SEC_TOP)return FALSE;
+ /* Original Mu CoreInitializeGcdServices uses AllocateCopyPool to relocate
+  * the HOB bytes without rebasing PHIT's original physical addresses. Treat
+  * EfiEndOfHobList as a bounded OFFSET from EfiMemoryBottom, never as a pointer
+  * into the relocated buffer. This is not permission to scan arbitrary RAM. */
+ UINTN original_end=(UINTN)hit->EfiEndOfHobList;
+ if(original_end<SEC_ARENA_BASE+sizeof(*hit) || original_end>SEC_ARENA_BASE+0x100000-8 ||
+    (original_end&7) || hit->EfiFreeMemoryBottom!=original_end+8 ||
+    hit->EfiFreeMemoryTop<hit->EfiFreeMemoryBottom || hit->EfiFreeMemoryTop>SEC_TOP-SEC_STACK_SIZE)return FALSE;
+ UINTN end=start+(original_end-SEC_ARENA_BASE);
+ if(end<start || end>SEC_TOP-SEC_STACK_SIZE-8)return FALSE;
+ for(UINTN page=start&~0xfffULL;page<=((end+7)&~0xfffULL);page+=4096)
+  if(!IdentityPage(page,0xff,FALSE))return FALSE;
+ unsigned ram=0,fdt=0;UINTN copy=0;
+ for(UINTN at=(UINTN)hit;;){
+  EFI_HOB_GENERIC_HEADER *h=(VOID *)at;
+  if(h->HobLength<sizeof(*h) || (h->HobLength&7) || at+h->HobLength<at || at+h->HobLength>end+8)return FALSE;
+  if(h->HobType==EFI_HOB_TYPE_END_OF_HOB_LIST){if(at!=end || h->HobLength!=8)return FALSE;break;}
+  if(h->HobType==EFI_HOB_TYPE_RESOURCE_DESCRIPTOR){
+   if(h->HobLength!=sizeof(EFI_HOB_RESOURCE_DESCRIPTOR))return FALSE;
+   EFI_HOB_RESOURCE_DESCRIPTOR *r=(VOID *)h;
+   if(r->ResourceType==EFI_RESOURCE_SYSTEM_MEMORY){
+    UINT64 required=EFI_RESOURCE_ATTRIBUTE_PRESENT|EFI_RESOURCE_ATTRIBUTE_INITIALIZED|EFI_RESOURCE_ATTRIBUTE_TESTED|EFI_RESOURCE_ATTRIBUTE_WRITE_BACK_CACHEABLE;
+    if(++ram!=1 || r->PhysicalStart!=SEC_ARENA_BASE || r->ResourceLength!=SEC_ARENA_SIZE ||
+       (r->ResourceAttribute&required)!=required)return FALSE;
+   }
+  }else if(h->HobType==EFI_HOB_TYPE_GUID_EXTENSION){
+   if(h->HobLength<sizeof(EFI_HOB_GUID_TYPE))return FALSE;
+   EFI_HOB_GUID_TYPE *g=(VOID *)h;
+   if(CompareGuid(&g->Name,&gFdtHobGuid)){
+    if(++fdt!=1 || GET_GUID_HOB_DATA_SIZE(g)!=sizeof(UINT64))return FALSE;
+    copy=(UINTN)*(CONST UINT64 *)GET_GUID_HOB_DATA(g);
+   }
+  }
+  at+=h->HobLength;
+ }
+ if(ram!=1 || fdt!=1 || (copy&4095) || copy<=end+8 || copy>=SEC_TOP-SEC_STACK_SIZE ||
+    !IdentityPage(copy,0xff,FALSE))return FALSE;
+ CONST UINT32 *p=(CONST VOID *)copy;
+ UINTN n=SwapBytes32(p[1]);
+ if(p[0]!=0xedfe0dd0 || n<40 || n>PBAM_GIC_FDT_MAX_BYTES ||
+    copy!=SEC_TOP-SEC_STACK_SIZE-EFI_PAGES_TO_SIZE(EFI_SIZE_TO_PAGES(n)))return FALSE;
+ unsigned allocation=0;
+ for(UINTN at=(UINTN)hit;at<end;){
+  EFI_HOB_GENERIC_HEADER *h=(VOID *)at;
+  if(h->HobType==EFI_HOB_TYPE_MEMORY_ALLOCATION){
+   if(h->HobLength<sizeof(EFI_HOB_MEMORY_ALLOCATION))return FALSE;
+   EFI_HOB_MEMORY_ALLOCATION *a=(VOID *)h;
+   if(a->AllocDescriptor.MemoryBaseAddress==copy){
+    if(++allocation!=1 || a->AllocDescriptor.MemoryType!=EfiBootServicesData ||
+       a->AllocDescriptor.MemoryLength!=EFI_PAGES_TO_SIZE(EFI_SIZE_TO_PAGES(n)))return FALSE;
+   }
+  }
+  at+=h->HobLength;
+ }
+ if(allocation!=1)return FALSE;
+ for(UINTN page=copy;page<copy+EFI_PAGES_TO_SIZE(EFI_SIZE_TO_PAGES(n));page+=4096)
+  if(!IdentityPage(page,0xff,FALSE))return FALSE;
+ *dt=(CONST VOID *)copy;*bytes=n;*top=copy;return TRUE;
+}
+static VOID Cpu(PbamGicObservationContext *c) {
+ __asm__ volatile("mrs %0,CurrentEL":"=r"(c->current_el));
+ __asm__ volatile("mrs %0,daif":"=r"(c->daif));
+ __asm__ volatile("mrs %0,cntv_ctl_el0":"=r"(c->cntv_ctl));
+ __asm__ volatile("mrs %0,cntfrq_el0":"=r"(c->cntfrq));
+ __asm__ volatile("mrs %0,mpidr_el1":"=r"(c->mpidr));
+}
+typedef struct {UINTN slot;unsigned nonce,reads,rows;UINT64 timer;} NATIVE_GIC_IO;
+static BOOLEAN CpuSame(NATIVE_GIC_IO *io) {
+ PbamGicObservationContext c={0};Cpu(&c);
+ return c.current_el==4 && c.daif==0x3c0 && c.cntfrq==19200000 &&
+  c.cntv_ctl==io->timer && !(c.mpidr&0xff00ffffffULL);
+}
+static int NativeRead(VOID *context,uint64_t address,uint32_t *value) {
+ NATIVE_GIC_IO *io=context;
+ if(io->reads>=PBAM_IRQ_DETAIL_READS || address!=PbamIrqDetailAddress(io->reads) || !value || !CpuSame(io))return -1;
+ /* The mapped PTEs are Device/RO/PXN+UXN. Only these exact addresses load;
+  * IAR/AIAR have intentionally never appeared in the inventory. A real bus
+  * abort may not return; this is observation, not exception/guard recovery. */
+ *value=*(CONST volatile UINT32 *)(UINTN)address;
+ __asm__ volatile("dsb sy":::"memory");io->reads++;return 0;
+}
+static int NativePublish(VOID *context,unsigned row,const uint32_t values[5]) {
+ NATIVE_GIC_IO *io=context;
+ if(row!=io->rows || row>=3 || io->reads!=PbamIrqDetailRowReadCount(row) || !CpuSame(io))return -1;
+ if(!native_irqdetail_emit((volatile unsigned *)io->slot,4096,values,PBAM_IRQDETAIL_SUMMARY+row,io->nonce))return -1;
+ io->rows++;return 0;
+}
+static EFI_STATUS Failure(NATIVE_GIC_IO *io,unsigned phase,EFI_STATUS status,unsigned a,unsigned b) {
+ unsigned data[5]={phase,(unsigned)status,(unsigned)(status>>32),a,b};
+ (VOID)native_irqdetail_emit((volatile unsigned *)io->slot,4096,data,PBAM_IRQDETAIL_FAIL,io->nonce);
+ return status;
+}
+EFI_STATUS EFIAPI PbamNativeIrqDetail(EFI_SYSTEM_TABLE *st) {
+ (VOID)st;UINT64 el;__asm__ volatile("mrs %0,CurrentEL":"=r"(el));if(el!=4)return EFI_UNSUPPORTED;
+ PbamGicObservationContext cpu={0};Cpu(&cpu);
+ if(cpu.daif!=0x3c0 || (cpu.cntv_ctl!=0 && cpu.cntv_ctl!=2) || cpu.cntfrq!=19200000 ||
+    (cpu.mpidr&0xff00ffffffULL))return EFI_UNSUPPORTED;
+ volatile unsigned *log=(volatile unsigned *)(UINTN)BOARD_LOG;unsigned long long slot=0;
+ if(!journal_descriptor(log,SEC_FV_BASE,SEC_TOP,&slot) || !IdentityPage((UINTN)slot,0,TRUE) ||
+    !native_irqdetail_ready((CONST volatile unsigned *)(UINTN)slot,4096,log[6]))return EFI_NOT_READY;
+ NATIVE_GIC_IO io={(UINTN)slot,log[6],0,0,cpu.cntv_ctl};
+ CONST VOID *dt;UINTN bytes,top;
+ if(!OwnedBounds(&dt,&bytes,&top))return Failure(&io,1,EFI_COMPROMISED_DATA,0,0);
+ PBAM_GIC_MAPPING_RESULT mapping;
+ EFI_STATUS status=PbamMapGicObservationPages(dt,bytes,SEC_ARENA_BASE,top,&mapping);
+ if(EFI_ERROR(status) || !mapping.mapping_verified || mapping.pages_created!=2)
+  return Failure(&io,2,EFI_ERROR(status)?status:EFI_DEVICE_ERROR,(unsigned)mapping.pages_created,0);
+ /* These values originate in actual binding/map checks above. No model flag
+  * or arbitrary external boolean can authorize the following reads. */
+ cpu.runtime_binding_verified=1;cpu.device_ro_xn_identity_verified=1;
+ PbamGicObservationIo callbacks={&io,NativeRead,NativePublish};PbamIrqDetail out;
+ int result=PbamObserveIrqDetail(&cpu,&callbacks,&out);
+ if(result)return Failure(&io,3,EFI_DEVICE_ERROR,out.reads_completed,out.rows_published);
+ return out.reads_completed==PBAM_IRQ_DETAIL_READS && out.rows_published==3 && CpuSame(&io)?EFI_SUCCESS:EFI_DEVICE_ERROR;
+}

@@ -1,0 +1,25 @@
+# External upstream source pins for OPPO A5 (PBAM00) iOS 16.3 (20D47) / XNU 8792.81.2
+
+[[source]]
+name = "xnu"
+kind = "refer"
+git = "https://github.com/apple-oss-distributions/xnu.git"
+commit = "19c3b8c28c31cb8130e034cfb5df6bf9ba342d90"
+# Local build expects clean base checkout at /root/pbam00-build/xnu-19c3b8c28c31cb8130e034cfb5df6bf9ba342d90
+# (or override via PBAM_BASE_XNU).
+
+[[source]]
+name = "XnuPrelink"
+kind = "kit"
+git = "https://github.com/UniXNU/XnuPrelink.git"
+commit = "c9082c97af3e5445dbce5e1739d24dfa225c0042"
+# Local build expects refs/XnuPrelink-c9082c97af3e5445dbce5e1739d24dfa225c0042/emit_prelink.py
+# (or override via PBAM_EMIT_PRELINK).
+
+[[source]]
+name = "UniXNU"
+kind = "package"
+git = "https://github.com/UniXNU/UniXNU.git"
+ref = "main"
+# Local build expects refs/unixnu-src/scripts/unixnu/ramdisk.py
+# (or override via PBAM_UNIXNU_RAMDISK_PY).

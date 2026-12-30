@@ -1,0 +1,46 @@
+{
+  "version": "v369",
+  "device": "OPPO A5 (PBAM00)",
+  "serial": "b658f72c",
+  "soc": "Qualcomm SDM450 (soc_id=338, 8x Cortex-A53, 4 GiB RAM)",
+  "os_target": "iOS 16.3 (20D47) / XNU 8792.81.2",
+  "patch_file": "patches/xnu/0001-pbam00-xnu-8792-v369.patch",
+  "patch_sha256": "5ad02ff7fdb494505bd36cff1d74b27b073eb61aa240f24bb2436e6fd0652dbb",
+  "adt_file": "dts/pbam_iphonex.adt",
+  "adt_sha256": "f4ce0d99f8e9913bae19158dc795970ca46b18c776a561e9b386552b9127042c",
+  "boot_sha256": "12e164febb5d3c08a8facbe93708efe22a9d031f785d898dbe757c8253229b9b",
+  "kernel_sha256": "61af2d19deb52ffac24e358caab5e6937900e38e53be96b72fc36b09c5abbce6",
+  "pre_boot_id": "5c694f4f-d108-42e7-b9db-38aad73bb31c",
+  "post_boot_id": "833963a7-dc3e-4d38-b670-99d0c8ed09c8",
+  "elapsed_s": 303.89,
+  "clean_reboot_via_wdt": true,
+  "has_panic": false,
+  "usb_serial_port": "COM29",
+  "usb_serial_bytes": 16967,
+  "milestones_verified_on_device": [
+    "iOS 16.3 (20D47) SpringBoard / Lock Screen reached",
+    "8/8 Cortex-A53 SMP cores online",
+    "~10 minute APSS watchdog window",
+    "R/W USB CDC-ACM interactive debug console (COM29, VID_0525&PID_A4A7)",
+    "I2C touch (i2c@78b7000 sec-s6d7at0@48) -> IOHIDDevice -> IOHIDEventDriver -> backboardd -> SpringBoard IPC proven live",
+    "Protected pstore logs 1..6 byte-identical across run"
+  ],
+  "open_issues_for_v370": [
+    "IOMobileFramebuffer sel 28 (dot-pitch) returns 0 -> IOMobileFramebufferLegacy returns kIOReturnNotReady (fix: return 326 PPI)",
+    "IOMobileFramebuffer sel 78/79/57 return kIOReturnSuccess with zeroed buffers instead of kIOReturnUnsupported (0xe00002c7); sel 57 should set *mode=6 then return 0xe00002c7",
+    "QuartzCore never calls registerNotificationPort or sel 72 ([VBL] reg=0x0 en=0x0 s72=0 sent=0), keeping Lock Screen mid/bot pixels static despite live bb2sb IPC",
+    "PbamTouchHidDevice emits phantom second child [CH1] idx=0 id=0 tch=0 rng=0 on frame 0; assign distinct 1-based Contact Identifiers (1..10) and align Contact Count (0x09, 0x54) placement",
+    "Physical buttons (volume/power), UEFI early splash ('U' + RGB blocks) cleanup, Adreno 506 GPU 3D/Metal, Wi-Fi, and Audio remain pending"
+  ],
+  "key_telemetry": {
+    "fb_before_swipe": "[FB] swaps=18 blits=16 last_nz=0x18940 nz=6289 hash=0x888056fd mid=0x03144ea5 bot=0x6d784a14",
+    "fb_after_clock_tick": "[FB] swaps=19 blits=17 last_nz=0x18943 nz=6289 hash=0xb5e1a101 mid=0x03144ea5 bot=0x6d784a14",
+    "vbl": "[VBL] reg=0x0 en=0x0 s72=0 sent=0 err=0x0 sel=0x000000000010c410:0x0284000238429178",
+    "hidprop_drv": "[HIDPROP] drv bi=1 di=1 pup=0xd pu=0x4 ri=8000 uuid=nil",
+    "hidprop_iface": "[HIDPROP] iface bi=1 di=1 pup=0xd pu=0x4 ri=8000 uuid=nil",
+    "swipe": "[SWIPE] (360,1500)->(360,400) rpt:0->21 disp:0->21 edge:0->22 err:0x0->0x0 bb2sb:293->338 bbu:5044->5113",
+    "tap": "[TAP] (360,760) rpt:21->26 disp:21->26 edge:22->22 err:0x0->0x0 bb2sb:350->361 bbu:5373->5399",
+    "ipc_after_tap": "[IPC] bb=0xfffffff4426b7998 sb=0xfffffff44226f998 bb2sb=361 bbu=5406 last=1073741824/576,0/32,0/32,0/32",
+    "mfbcall_selectors": [57, 28, 28, "79(0x4d,out=0x62c)", "74(0,out=0x40)", "79(0x40,out=0x28)", 6, "78(2,in=0x6fc)"]
+  }
+}
