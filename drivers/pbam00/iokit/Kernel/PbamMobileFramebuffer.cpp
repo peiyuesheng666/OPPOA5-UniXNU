@@ -28,6 +28,7 @@ extern "C" void pbam_usb_puts(const char *s);
 extern "C" int snprintf(char *str, size_t size, const char *format, ...);
 
 extern "C" {
+extern const char pbam_panel_uuid[] = "00000000-0000-0000-0000-000000000001";
 volatile uint32_t pbam_mfb_opens = 0;
 volatile uint32_t pbam_mfb_calls = 0;
 volatile uint32_t pbam_mfb_iosurf_ok = 0;
@@ -792,7 +793,7 @@ public:
             }
         }
         setProperty("IOUserClientClass", "IOMobileFramebufferUserClient");
-        setProperty("IOMFBUUID", "00000000-0000-0000-0000-000000000001");
+        setProperty("IOMFBUUID", pbam_panel_uuid);
         setProperty("canvas-width", 720ULL, 32);
         setProperty("canvas-height", 1520ULL, 32);
         setProperty("display-scale", 2ULL, 32);

@@ -18,6 +18,7 @@
 #include <libkern/c++/OSString.h>
 
 extern "C" {
+extern const char pbam_panel_uuid[];
 extern volatile uint32_t pbam_hid_ready;
 extern volatile uint32_t pbam_hid_drv;
 extern volatile uint32_t pbam_hid_reports;
@@ -48,6 +49,8 @@ volatile uint32_t pbam_hid_err = 0;
 // failed gestures, including lifts. Bit 0 remains available for comparison.
 volatile uint32_t pbam_hid_tune = 0x16u;
 volatile uint32_t pbam_edge_err = 0u;
+// Read back only registry metadata: bit 0 device, 1 interface, 2 driver.
+static volatile uint32_t panelMatches = 0u;
 
 // 10-finger 61-byte Report ID 0 Touch Screen descriptor (single report: 20D47 requires no Report ID prefix).
 // Uses Touch Valid (0x47) on every finger (down or lifting) so IOHIDEventDriver treats
@@ -231,10 +234,10 @@ static void dispatch(IOService *self, OSObject *event, IOOptionBits options) {
       if (evData) {
         char evln[192];
         snprintf(evln, sizeof(evln), "[EV] opt=0x%x t=%u m=0x%x cm=0x%x nch=%u "
-                 "dispatch=%u swaps=%u blits=%u vbl=%u bb2sb=%u\n",
+                 "dispatch=%u swaps=%u blits=%u vbl=%u bb2sb=%u panel=0x%x\n",
                  evData[2], evData[8], evData[10], evData[11], nch,
                  pbam_hid_disp, pbam_mfb_swaps, pbam_mfb_blits, pbam_mfb_vbl_sent,
-                 pbam_ipc_bb2sb_cnt);
+                 pbam_ipc_bb2sb_cnt, panelMatches);
         pbam_usb_puts(evln);
       }
       if (children && nch > 0u) {
@@ -354,6 +357,14 @@ static bool hasPropU32(IORegistryEntry *entry, const char *key, uint32_t want) {
   return ok;
 }
 
+static bool matchesPanel(IORegistryEntry *entry) {
+  OSObject *value = entry->copyProperty("displayUUID");
+  OSString *uuid = OSDynamicCast(OSString, value);
+  bool match = uuid && uuid->isEqualTo(pbam_panel_uuid);
+  OSSafeReleaseNULL(value);
+  return match;
+}
+
 static bool hasDigitizerProps(IORegistryEntry *driver) {
   if (!hasPropBoolTrue(driver, "Built-In") ||
       !hasPropBoolTrue(driver, "DisplayIntegrated") ||
@@ -407,11 +418,13 @@ static void refreshHidFlags(IORegistryEntry *driver) {
 }
 
 static void publishDigitizer(IORegistryEntry *driver) {
+  driver->setProperty("displayUUID", pbam_panel_uuid);
   driver->setProperty("Built-In", kOSBooleanTrue);
   driver->setProperty("DisplayIntegrated", kOSBooleanTrue);
   driver->setProperty("PrimaryUsagePage", 0x0dULL, 32);
   driver->setProperty("PrimaryUsage", 4ULL, 32);
   if (IORegistryEntry *iface = driver->getParentEntry(gIOServicePlane)) {
+    iface->setProperty("displayUUID", pbam_panel_uuid);
     iface->setProperty("Built-In", kOSBooleanTrue);
     iface->setProperty("DisplayIntegrated", kOSBooleanTrue);
     iface->setProperty("PrimaryUsagePage", 0x0dULL, 32);
@@ -484,6 +497,11 @@ static void pbam_hid_guard_thread(void *context, wait_result_t wr __unused) {
         } else if (!hasDigitizerProps(drv)) {
           publishDigitizer(drv);
         }
+        // Sample off the report path. A match does not prove UI delivery.
+        IORegistryEntry *iface = drv->getParentEntry(gIOServicePlane);
+        panelMatches = (matchesPanel(device) ? 1u : 0u) |
+                       (iface && matchesPanel(iface) ? 2u : 0u) |
+                       (matchesPanel(drv) ? 4u : 0u);
         refreshHidFlags(drv);
         IOLockUnlock(g_hid_lock);
       }
@@ -549,6 +567,7 @@ extern "C" int pbam_touch_hid_start(void) {
     }
   };
 
+  setStr(props, "displayUUID", pbam_panel_uuid);
   setStr(props, "Transport", "I2C");
   setStr(props, "Product", "PBAM00 Touchscreen");
   setNum(props, "VendorID", 0x04e8u);
