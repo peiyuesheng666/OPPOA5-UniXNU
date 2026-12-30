@@ -23,3 +23,16 @@ Key components:
 - `bsd/kern/pbam_*.h` — Early console, HFS/Data helpers, and SDHCI probe helpers
 
 `PbamAdrenoPageTables.h` builds isolated 39-bit / 4 KiB SMMUv2 stage-1 tables for GPU bootstrap buffers. Firmware mappings are read-only; ring/result mappings may be writable; all leaves are execute-never and use MAIR index 0 = normal noncacheable. Range failures are atomic and table storage cannot be mapped as a device buffer. The supplied table memory must be pinned and physically contiguous. The owner must still verify hardware capabilities, clean caches, configure TCR/TCR2 and the nonsecure context, route streams and synchronize TLBs. No current boot path invokes this builder or enables a GPU; host synthetic walks do not establish hardware translation or rendering.
+
+`PbamAdrenoDma.h` prepares small, pinned, physically contiguous bootstrap buffers with the actual XNU `IOBufferMemoryDescriptor` API, without a system mapper. It strips ordinary PM4/PFP file headers, builds isolated RO firmware / RW ring and result mappings, flushes CPU writes, and publishes addresses only after all steps succeed. Allocation, prepare, layout and cache-sync errors release all acquired descriptors. The owner must stop GPU DMA and retire its SMMU context before destruction. This helper is not invoked by a current boot path; it does not power the GPU, authenticate ZAP firmware, enable an SMMU, submit commands or provide ongoing CPU/GPU buffer ownership synchronization.
+
+Host-only fault injection (the fixture headers must never enter a kernel build):
+
+```bash
+g++ -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined \
+  -fno-omit-frame-pointer -g -Itests/pbam00/fakes/adreno_xnu \
+  tests/pbam00/adreno_dma.cpp -o /root/pbam00-build/.tmp/adreno-dma-regression
+/root/pbam00-build/.tmp/adreno-dma-regression
+```
+
+This checks cleanup and mapping behavior with synthetic allocations, not real XNU memory allocation or GPU execution. A separate object-only check with the restored PBAM00 XNU build flags verifies the actual kernel APIs and ARM64 code generation; it does not prove linkage or phone execution.
