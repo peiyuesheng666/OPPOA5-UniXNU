@@ -65,5 +65,24 @@ int main(int argc,char **argv) {
     Reader r=good;r.null=true;invalid(r);++scenarios;
     // Big-endian Android cells are not accepted as little-endian ADT values.
     r=good;r.props[{"/pbam00-resources","soc-id"}]={0,0,1,0x52};invalid(r);++scenarios;
+    PbamSmemResources::RpmConfig rpm;
+    good.calls.clear();
+    assert(PbamSmemResources::loadRpm(good,rpm));
+    assert(rpm.notifyPhysical==0xb011008&&rpm.notifyMask==1&&rpm.interrupt==200);
+    auto rpmQueries=good.calls;
+    for(const auto &key:rpmQueries) {
+        for(unsigned mode=0;mode<4;++mode) {
+            r=good;
+            if(mode==0)r.props.erase(key);
+            if(mode==1)r.props[key].pop_back();
+            if(mode==2)r.props[key].push_back(0);
+            if(mode==3)r.props[key][0]^=0x80;
+            rpm.notifyPhysical=0xdead;rpm.notifyMask=100;rpm.interrupt=1;
+            assert(!PbamSmemResources::loadRpm(r,rpm));
+            assert(!rpm.notifyPhysical&&!rpm.notifyMask&&!rpm.interrupt&&!rpm.smem.lockPhysical);
+            ++scenarios;
+        }
+    }
+    r=good;r.null=true;assert(!PbamSmemResources::loadRpm(r,rpm));++scenarios;
     std::cout<<"PASS "<<scenarios<<" runtime ADT resource rejection/success cases using actual patched ADT fixture; no hardware access\n";
 }

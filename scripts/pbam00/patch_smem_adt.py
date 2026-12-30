@@ -60,7 +60,7 @@ def parse(data):
     return paths
 
 
-def resource_properties(get):
+def resource_properties(get, rpm=False):
     """get(node,key,kind) reads FDT cells ('x') or exact string lists ('s')."""
     smem = '/soc/qcom,smem@86300000'
     sfpb = '/soc/qcom,ipc-spinlock@1905000'
@@ -72,7 +72,20 @@ def resource_properties(get):
                 (sfpb, 'compatible', 's', ['qcom,ipc-spinlock-sfpb']),
                 (sfpb, 'reg', 'x', [0x1905000, 0x8000]),
                 (sfpb, 'qcom,num-locks', 'x', [8])]
-    for path in ('/', '/soc', smem, sfpb):
+    status_paths = ['/', '/soc', smem, sfpb]
+    if rpm:
+        edge = smem + '/qcom,smd-rpm'
+        client = '/soc/qcom,rpm-smd'
+        status_paths += [edge, client]
+        expected += [(edge, 'compatible', 's', ['qcom,smd']),
+                     (edge, 'qcom,smd-edge', 'x', [15]),
+                     (edge, 'qcom,smd-irq-offset', 'x', [0]),
+                     (edge, 'qcom,smd-irq-bitmask', 'x', [1]),
+                     (edge, 'interrupts', 'x', [0, 168, 1]),
+                     (client, 'compatible', 's', ['qcom,rpm-smd']),
+                     (client, 'rpm-channel-name', 's', ['rpm_requests']),
+                     (client, 'rpm-channel-type', 'x', [15])]
+    for path in status_paths:
         if get(path, 'status', 's') not in ([], ['ok'], ['okay']):
             raise ValueError(f'disabled or unknown FDT resource status: {path}')
     for path, key, kind, value in expected:
@@ -89,7 +102,7 @@ def _node(name, props, children=()):
     return data + b''.join(children)
 
 
-def patch(base, source_sha256):
+def patch(base, source_sha256, rpm=False):
     paths = parse(base)
     if paths['/'].get('compatible') != b'qcom,sdm450\0' or paths.get('/chosen', {}).get('darwin-board') != b'pbam00\0':
         raise ValueError('not a PBAM00 baseline')
@@ -108,6 +121,12 @@ def patch(base, source_sha256):
         _node('sfpb', {'compatible': b'qcom,ipc-spinlock-sfpb\0',
                       'resource': pair(0x1905000, 0x8000),
                       'qcom,num-locks': word(8), 'smem-lock-index': word(3)})]
+    if rpm:
+        children.append(_node('smd-rpm', {
+            'compatible': b'pbam00,smd-rpm-v1\0',
+            'channel-name': b'rpm_requests\0', 'edge': word(15),
+            'notify-register': pair(0x0b011008, 4),
+            'notify-mask': word(1), 'gic-intid': word(200)}))
     subtree = _node('pbam00-resources', {'compatible': b'pbam00,smem-metadata-v1\0',
                     'soc-id': word(338), 'source-fdt-sha256': source_sha256}, children)
     result = bytearray(base)
@@ -127,14 +146,15 @@ def main():
     parser.add_argument('baseline', type=Path)
     parser.add_argument('fdt', type=Path)
     parser.add_argument('output', type=Path)
+    parser.add_argument('--rpm', action='store_true', help='also validate/append the RPM edge declaration; not channel ownership')
     args = parser.parse_args()
     # Fail closed if either required source property is missing or differs.
     def get(path, key, kind):
         values = subprocess.check_output(['fdtget', '-d', '', '-t' + kind, str(args.fdt), path, key], text=True).split()
         return values if kind == 's' else [int(v, 16) for v in values]
-    resource_properties(get)
+    resource_properties(get, rpm=args.rpm)
     original = args.baseline.read_bytes()
-    result = patch(original, hashlib.sha256(args.fdt.read_bytes()).digest())
+    result = patch(original, hashlib.sha256(args.fdt.read_bytes()).digest(), rpm=args.rpm)
     # Never overwrite a baseline, prior candidate, or existing output.
     with args.output.open('xb') as out:
         out.write(result)

@@ -35,6 +35,29 @@ public:
         out.lockPhysical = 0x1905000u; out.lockBytes = 0x8000u; out.locks = 8u;
         return true;
     }
+    struct RpmConfig {
+        Config smem{};
+        uint64_t notifyPhysical = 0;
+        uint32_t notifyMask = 0, interrupt = 0;
+    };
+    // Separate opt-in contract. An older metadata-only ADT must never acquire
+    // permission to notify RPM just because its SMEM ranges are valid.
+    template <typename Reader> static bool loadRpm(Reader &dt, RpmConfig &out) {
+        out = RpmConfig{};
+        Config smem;
+        constexpr const char *rpm = "/pbam00-resources/smd-rpm";
+        if (!load(dt, smem) ||
+            !text(dt, rpm, "compatible", "pbam00,smd-rpm-v1") ||
+            !text(dt, rpm, "channel-name", "rpm_requests") ||
+            !number(dt, rpm, "edge", 15u, 4u) ||
+            !pair(dt, rpm, "notify-register", 0x0b011008u, 4u) ||
+            !number(dt, rpm, "notify-mask", 1u, 4u) ||
+            !number(dt, rpm, "gic-intid", 200u, 4u)) return false;
+        out.smem = smem;
+        out.notifyPhysical = 0x0b011008u;
+        out.notifyMask = 1u; out.interrupt = 200u;
+        return true;
+    }
 private:
     static uint64_t little(const uint8_t *p, size_t n) {
         uint64_t v = 0;

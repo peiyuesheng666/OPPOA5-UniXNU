@@ -31,7 +31,12 @@ DTS = '''/dts-v1/;
  soc {
   qcom,smem@86300000 { compatible = "qcom,smem";
    reg = <0x86300000 0x100000 0xb011008 4 0x60000 0x8000 0x193d000 8>;
-   reg-names = "smem", "irq-reg-base", "aux-mem1", "smem_targ_info_reg"; };
+   reg-names = "smem", "irq-reg-base", "aux-mem1", "smem_targ_info_reg";
+   qcom,smd-rpm { compatible = "qcom,smd"; qcom,smd-edge = <15>;
+    qcom,smd-irq-offset = <0>; qcom,smd-irq-bitmask = <1>;
+    interrupts = <0 168 1>; }; };
+  qcom,rpm-smd { compatible = "qcom,rpm-smd";
+   rpm-channel-name = "rpm_requests"; rpm-channel-type = <15>; };
   qcom,ipc-spinlock@1905000 { compatible = "qcom,ipc-spinlock-sfpb";
    reg = <0x1905000 0x8000>; qcom,num-locks = <8>; };
  }; };
@@ -42,6 +47,9 @@ class SmemResourcesTests(unittest.TestCase):
     def test_append_preserves_every_existing_byte_except_root_child_count(self):
         base = baseline()
         result = adt.patch(base, bytes(range(32)))
+        self.assertNotIn('/pbam00-resources/smd-rpm', adt.parse(result))
+        rpm = adt.patch(base, bytes(range(32)), rpm=True)
+        self.assertEqual(adt.parse(rpm)['/pbam00-resources/smd-rpm']['notify-register'], struct.pack('<QQ', 0xb011008, 4))
         self.assertEqual(base[:4], result[:4])
         self.assertEqual(base[8:], result[8:len(base)])
         self.assertEqual(struct.unpack_from('<I', result, 4)[0], 4)
@@ -83,19 +91,19 @@ class SmemResourcesTests(unittest.TestCase):
                 value = v if kind == 's' else [int(x, 16) for x in v]
                 observed[(path, key, kind)] = value
                 return value
-            adt.resource_properties(get)
+            adt.resource_properties(get, rpm=True)
         for bad in observed:
             def changed(path, key, kind):
                 v = collect(path, key, kind)
                 return (['disabled'] if key == 'status' else v[:-1]) if (path, key, kind) == bad else v
             with self.assertRaises(ValueError):
-                adt.resource_properties(changed)
+                adt.resource_properties(changed, rpm=True)
 
     def test_cli_and_runtime_gate_interoperate(self):
         with tempfile.TemporaryDirectory(prefix='smem-adt-', dir=os.environ.get('TMPDIR')) as t:
             t = Path(t); (t/'base.adt').write_bytes(baseline()); (t/'input.dts').write_text(DTS)
             subprocess.run(['dtc', '-q', '-I', 'dts', '-O', 'dtb', '-o', str(t/'input.dtb'), str(t/'input.dts')], check=True)
-            args = ['python3', str(ROOT/'scripts/pbam00/patch_smem_adt.py'), str(t/'base.adt'), str(t/'input.dtb'), str(t/'output.adt')]
+            args = ['python3', str(ROOT/'scripts/pbam00/patch_smem_adt.py'), str(t/'base.adt'), str(t/'input.dtb'), str(t/'output.adt'), '--rpm']
             subprocess.run(args, check=True)
             output = (t/'output.adt').read_bytes()
             self.assertEqual(adt.parse(output)['/pbam00-resources']['source-fdt-sha256'], hashlib.sha256((t/'input.dtb').read_bytes()).digest())
