@@ -81,22 +81,35 @@ def list_com_ports() -> dict[str, str]:
     return ports
 
 
+PBAM_INSTANCE = r"USB\VID_0525&PID_A4A7\b658f72c"
+locate_node = ctypes.WinDLL("cfgmgr32").CM_Locate_DevNodeW
+locate_node.argtypes = [ctypes.POINTER(wintypes.DWORD), wintypes.LPWSTR, wintypes.ULONG]
+locate_node.restype = wintypes.ULONG
+
+
 def find_pbam_com_port(baseline_ports: set[str]) -> str | None:
-    cur = list_com_ports()
-    usbser_ports = sorted(p for p, dev in cur.items() if "usbser" in dev.lower())
-    for p in usbser_ports:
-        if p not in baseline_ports:
-            return p
-    if usbser_ports:
-        return usbser_ports[0]
-    new_ports = sorted(p for p in cur if p not in baseline_ports)
-    if new_ports:
-        return new_ports[0]
-    return None
+    # The registry persists after unplug. Require a live PnP instance as well.
+    node = wintypes.DWORD()
+    if locate_node(ctypes.byref(node), PBAM_INSTANCE, 0) != 0:
+        return None
+    path = 'SYSTEM\\CurrentControlSet\\Enum\\' + PBAM_INSTANCE + r'\Device Parameters'
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, path) as key:
+            port, kind = winreg.QueryValueEx(key, 'PortName')
+    except OSError:
+        return None
+    if kind != winreg.REG_SZ or not re.fullmatch(r'COM[1-9]\d*', port):
+        return None
+    if port in baseline_ports or 'usbser' not in list_com_ports().get(port, '').lower():
+        return None
+    return port
 
 
 def capture_serial(port: str, log_path: Path, stop_flag: list[bool], send_cmd: str | None = None, duration: float = 480.0) -> dict:
     info = {"port": port, "bytes": 0, "opened": False, "error": None}
+    if not port or find_pbam_com_port(set()) != port:
+        info['error'] = 'not the live PBAM00 serial interface'
+        return info
     cmd_file = log_path.with_suffix(".cmd")
     path = f"\\\\.\\{port}"
     h = k32.CreateFileW(path, GENERIC_READ | GENERIC_WRITE, 0, None, OPEN_EXISTING, 0, None)
@@ -104,6 +117,9 @@ def capture_serial(port: str, log_path: Path, stop_flag: list[bool], send_cmd: s
         info["error"] = f"CreateFileW failed err={ctypes.get_last_error()}"
         return info
     try:
+        if find_pbam_com_port(set()) != port:
+            info['error'] = 'PBAM00 port changed during open'
+            return info
         dcb = DCB()
         dcb.DCBlength = ctypes.sizeof(DCB)
         if k32.GetCommState(h, ctypes.byref(dcb)):
@@ -173,7 +189,7 @@ def main():
     deadline = time.monotonic() + timeout_s
     port = None
     while time.monotonic() < deadline:
-        port = find_pbam_com_port(baseline)
+        port = find_pbam_com_port(set())  # standalone attach may find an already live target
         if port:
             break
         time.sleep(0.5)
