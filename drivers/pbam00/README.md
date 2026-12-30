@@ -394,3 +394,28 @@ not emulate SFPB arbitration; the generic capture/lock tests cover injected
 ownership failures separately. ARM64 object compilation proves API compatibility
 only. There is still no driver/console caller or live mapping/lock evidence,
 and this source has not changed or replaced the pinned v377 boot candidate.
+
+### SMEM allocation-header resource declaration
+
+`patch_smem_adt.py` can append a board-specific `/pbam00-resources` subtree to
+an explicitly supplied complete iPhone X ADT, after checking the supplied
+archived Android FDT's SoC/board IDs and exact SMEM/SFPB resources. It refuses
+an existing output or subtree. Only the root child count and appended bytes
+change; existing properties, nodes, offsets, identity and gesture configuration
+are preserved. It never replaces the complete tree with the old partial ADT.
+
+```bash
+python3 scripts/pbam00/patch_smem_adt.py dts/pbam_iphonex.adt \
+  /path/to/verified-pbam00-runtime.dtb /path/to/new-smem.adt
+# A later reviewed packaging run may explicitly set PBAM_ADT=/path/to/new-smem.adt
+```
+
+The source FDT digest is provenance metadata, not hardware authentication or
+runtime resource discovery. The runtime `PbamSmemResources` decoder checks the
+current ADT declaration before returning any addresses, rejects unknown or
+malformed resource values, and clears output on rejection. It consumes
+little-endian ADT byte values without unaligned wide loads. A match alone does
+not grant memory mappings, allocation-lock or RPM channel ownership. The
+existing `PbamSmem11Xnu` adapter separately checks page bounds/RAM aliases and
+serializes its bounded capture under a shared local lock. No automatic SMEM,
+FIFO or RPM operation is added. The pinned v377 candidate is unchanged.
