@@ -286,3 +286,26 @@ PYTHONPATH=. python3 -m unittest tests.pbam00.test_gpu_boot_session
 
 This runner/coordinator has not been used for a v377 phone boot. v377 remains the
 same previously audited, unflashed candidate; no kernel rebuild was necessary.
+
+### Shared PM8953 S2 / VDD_CX vote policy
+
+The reference PBAM00 device tree connects GPU `vdd-cx` to `pm8953_s2_level` and
+maps GFX LDO corners onto that supply. `PbamRpmS2Votes` implements only the
+shared max-corner policy for CPU, display, GPU and touch clients. Releasing one
+client's vote therefore preserves any higher vote held by another client. It
+accepts the discrete RPM S2 levels from the reference regulator binding and
+rejects other values without changing state. Before voting, the caller must
+configure an independently established boot/other-client floor and a runtime
+validated ceiling. The floor survives release of all known clients, protecting
+inherited consumers that have not yet been taken over. Configuration is one-shot;
+this helper cannot lower the boot hold. Active and sleep sets require separate
+instances and separately established policies.
+
+This is a policy reducer, not regulator/SMD integration: it has no lock, channel
+discovery, packet send, ACK, clock, GDSC, GFX LDO or PAS13 behavior. Its caller
+must serialize access, check `configured()`, and must not send an aggregate until the live SMD/RPM
+transport and the PBAM00 runtime corner policy are established. An aggregate
+change expresses desired policy only: it is not an ACK or applied voltage, and
+must never be used to send an implicit `swen=0`. No driver currently calls this
+helper. Host sanitizer
+coverage does not demonstrate a phone power transition or GPU execution.
