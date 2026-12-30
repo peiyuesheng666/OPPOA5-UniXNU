@@ -106,14 +106,15 @@ def find_pbam_com_port(baseline_ports: set[str]) -> str | None:
     return port
 
 
-def capture_serial(port: str, log_path: Path, stop_flag: list[bool], send_cmd: str | None = None, duration: float = 480.0, *, v370_trace=False) -> dict:
+def capture_serial(port: str, log_path: Path, stop_flag: list[bool], send_cmd: str | None = None, duration: float = 480.0, *, v370_trace=False, passive=False) -> dict:
     info = {"port": port, "bytes": 0, "opened": False, "error": None}
     if not port or find_pbam_com_port(set()) != port:
         info['error'] = 'not the live PBAM00 serial interface'
         return info
     cmd_file = log_path.with_suffix(".cmd")
     path = f"\\\\.\\{port}"
-    h = k32.CreateFileW(path, GENERIC_READ | GENERIC_WRITE, 0, None, OPEN_EXISTING, 0, None)
+    access = GENERIC_READ if passive else GENERIC_READ | GENERIC_WRITE
+    h = k32.CreateFileW(path, access, 0, None, OPEN_EXISTING, 0, None)
     if h == INVALID_HANDLE_VALUE:
         info["error"] = f"CreateFileW failed err={ctypes.get_last_error()}"
         return info
@@ -131,7 +132,9 @@ def capture_serial(port: str, log_path: Path, stop_flag: list[bool], send_cmd: s
             dcb.fBits = 0x00000001 | 0x00000010  # fBinary | fDtrControl=ENABLE
             k32.SetCommState(h, ctypes.byref(dcb))
         to = COMMTIMEOUTS(20, 0, 80, 0, 200)
-        k32.SetCommTimeouts(h, ctypes.byref(to))
+        if not k32.SetCommTimeouts(h, ctypes.byref(to)):
+            info['error'] = f'SetCommTimeouts failed err={ctypes.get_last_error()}'
+            return info
         k32.EscapeCommFunction(h, 5)  # SETDTR
         k32.EscapeCommFunction(h, 3)  # SETRTS
         # NOTE: intentionally NO PurgeComm so early boot printf buffer is preserved!
@@ -139,12 +142,14 @@ def capture_serial(port: str, log_path: Path, stop_flag: list[bool], send_cmd: s
 
         buf = ctypes.create_string_buffer(4096)
         read_n = wintypes.DWORD(0)
+        read_once = False
         sent_status = False
         t0 = time.monotonic()
         events = SerialEvents()
         capture = TouchCapture() if v370_trace else None
         with log_path.open("ab") as lf, log_path.with_suffix('.events').open('a', encoding='utf-8') as ef:
             events.offset = lf.tell()
+            print(f'USB_RX+{events.offset} OPEN: {port} passive={passive}', file=ef, flush=True)
 
             def send(command, source):
                 offset = lf.tell()
@@ -160,17 +165,19 @@ def capture_serial(port: str, log_path: Path, stop_flag: list[bool], send_cmd: s
 
             while not stop_flag[0] and (time.monotonic() - t0) < duration:
                 auto = None
-                if events.panicked or 'tx_error' in info:
-                    pass  # Keep draining the device but never issue automatic commands.
+                can_send = (read_once and not passive and not events.panicked and
+                            not events.pending and 'tx_error' not in info)
+                if not can_send or cmd_file.exists():
+                    pass
                 elif not sent_status and (time.monotonic() - t0) > 1.2:
                     sent_status = True
                     auto = send_cmd or 's'
-                elif capture and sent_status and not cmd_file.exists():
+                elif capture and sent_status:
                     auto = capture.poll(time.monotonic())
                 if auto:
                     send(auto, 'AUTO')
                 # Poll interactive command drop-file
-                if not events.panicked and 'tx_error' not in info and cmd_file.exists():
+                elif can_send and cmd_file.exists():
                     try:
                         raw_cmd = cmd_file.read_text("utf-8", errors="replace")
                         if raw_cmd.strip():
@@ -185,6 +192,7 @@ def capture_serial(port: str, log_path: Path, stop_flag: list[bool], send_cmd: s
                     except OSError:
                         pass
                 ok = k32.ReadFile(h, buf, len(buf), ctypes.byref(read_n), None)
+                read_once = True
                 if not ok:
                     err = ctypes.get_last_error()
                     info["error"] = f"ReadFile ended err={err}"
@@ -209,6 +217,32 @@ def capture_serial(port: str, log_path: Path, stop_flag: list[bool], send_cmd: s
     finally:
         k32.CloseHandle(h)
     return info
+
+
+def watch_boot(baseline, log_path, stop, result, *, trace, duration=700.0):
+    """Watch one attended boot; never replay commands across a USB disconnect."""
+    deadline = time.monotonic() + duration
+    sessions = result['sessions'] = []
+    passive = False
+    while not stop[0] and time.monotonic() < deadline:
+        port = find_pbam_com_port(baseline)
+        if port and not stop[0]:
+            result['found_port'] = port
+            print(f'USB_SERIAL_PORT_FOUND={port} passive={passive}', flush=True)
+            cap = capture_serial(port, log_path, stop, send_cmd='t' if trace else 's',
+                                 duration=deadline - time.monotonic(),
+                                 v370_trace=trace and not passive, passive=passive)
+            sessions.append(cap)
+            result['bytes'] += cap['bytes']
+            passive |= cap['opened']
+            result['opened'] = passive
+            if cap.get('panic'):
+                result['panic'] = True
+            if cap['error']:
+                print(f"USB_SERIAL_ERROR={cap['error']}", flush=True)
+            else:
+                break
+        time.sleep(0.4)
 
 
 def main():

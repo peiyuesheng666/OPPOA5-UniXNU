@@ -94,17 +94,11 @@ stop_usb = [False]
 usb_result = {'found_port': None, 'bytes': 0}
 
 def usb_watcher(baseline_ports, log_path):
-    t_end = time.monotonic() + 700.0
-    while not stop_usb[0] and time.monotonic() < t_end:
-        port = usbmon.find_pbam_com_port(baseline_ports)
-        if port:
-            usb_result['found_port'] = port
-            print(f'USB_SERIAL_PORT_FOUND={port}', flush=True)
-            cap = usbmon.capture_serial(port, log_path, stop_usb, send_cmd='t' if tag == 'v370' else 's',
-                                        duration=max(5.0, t_end - time.monotonic()), v370_trace=tag == 'v370')
-            usb_result.update(cap)
-            break
-        time.sleep(0.4)
+    try:
+        usbmon.watch_boot(baseline_ports, log_path, stop_usb, usb_result, trace=tag == 'v370')
+    except Exception as ex:
+        usb_result['error'] = repr(ex)
+        traceback.print_exc()
 
 try:
     old = identity()
@@ -183,7 +177,7 @@ try:
     summary['usb_serial'] = usb_result
     if not new:
         summary['recovery_timeout_720s'] = True
-        outcome = f"刷写命令返回成功，720秒内未回到Recovery；USB串口={usb_result}；未自动重试或重启"
+        outcome = f"刷写命令返回成功，720秒内未回到Recovery；USB RX={usb_result['bytes']}；未自动重试或重启"
     else:
         summary['return_seconds'] = round(time.monotonic() - t0, 2)
         summary['post_boot_id'] = new
@@ -208,13 +202,14 @@ try:
         else:
             rel_t = 'MISSING_SLOT0'
         a('shell', 'dmesg', timeout=15)
-        outcome = f"刷写命令返回成功，{summary['return_seconds']}秒检测到新Recovery boot_id={new}，日志{rel_t}，USB串口={usb_result}；主机历史保护槽核验6个，机上保护文件比对一致{len(protected)}个；具体运行阶段待解析"
+        outcome = f"刷写命令返回成功，{summary['return_seconds']}秒检测到新Recovery boot_id={new}，日志{rel_t}，USB RX={usb_result['bytes']}；主机历史保护槽核验6个，机上保护文件比对一致{len(protected)}个；具体运行阶段待解析"
 except BaseException as ex:
     stop_usb[0] = True
     summary['error'] = repr(ex)
     outcome = '中止/失败：' + repr(ex) + '；未自动重试或恢复原厂，请检查原始命令输出'
     traceback.print_exc()
 finally:
+    summary['usb_serial'] = usb_result
     summary['outcome'] = outcome
     (D / 'summary.json').write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding='utf-8')
     print('OUTCOME=' + outcome, flush=True)
