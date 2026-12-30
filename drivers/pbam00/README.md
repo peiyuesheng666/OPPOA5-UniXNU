@@ -322,3 +322,32 @@ and ownership rules; a resolved address does not authorize mapping or writing,
 and Recovery channel state cannot establish XNU transport ownership.
 `tests/pbam00/test_smem11.py` runs synthetic metadata cases under ASan/UBSan;
 these are not live SMEM captures, channel handshakes, RPM votes or GPU execution.
+
+
+### Bounded SFPB allocation-lock primitive
+
+`PbamSfpbLock.h` implements one bounded attempt and explicit release for the
+reference SFPB SMEM allocation lock (`S:3`, APPS token 1). It derives the slot
+from an independently supplied resource and lock count. It refuses inherited
+APPS ownership, preserves remote ownership, rejects reentrant acquisition and
+checks ownership before releasing. Loss of ownership poisons the handle and
+requires discarding metadata captured in that critical section. Copying,
+moving and rebinding a configured handle are disabled. Retrying requires a
+caller-controlled deadline; there is no unbounded polling or forced unlock.
+
+The ABI reference is `LineageOS/android_kernel_xiaomi_msm8953` commit
+`0ac2c6831eabb90d18f49081bc2221a715763e50`, files
+`drivers/hwspinlock/msm_remote_spinlock.c` and `drivers/soc/qcom/msm_smem.c`.
+Recovery DT observations corroborate an SFPB resource with eight locks; they do
+not prove XNU mapping or ownership. The caller must validate SFPB compatibility,
+resource ownership and mappings, serialize every local user of the shared lock,
+and supply ordered MMIO plus full barriers. The primitive has no concrete MMIO
+adapter, driver caller, snapshot capture, channel handshake or RPM transaction.
+`tests/pbam00/test_sfpb_lock.py` exercises the production template with fake I/O
+under ASan/UBSan; this is not a phone lock acquisition or GPU execution.
+
+Recovery's allocation text prints offsets and sizes but omits `aux_base`.
+A low offset can belong to auxiliary RPM message RAM; adding every offset to
+the primary SMEM base is invalid. Do not reconstruct a supposedly captured
+SMEM header from this text. Header/TOC capture must preserve the real auxiliary
+base fields under the remote lock and establish mapping and ownership first.
