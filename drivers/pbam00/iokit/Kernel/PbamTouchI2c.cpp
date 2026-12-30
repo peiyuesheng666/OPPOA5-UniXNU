@@ -5,7 +5,7 @@
 #include <kern/thread.h>
 #include <stdint.h>
 #include <stddef.h>
-#include "PbamTouchReport.h"
+#include "PbamSecTouchStatus.h"
 
 extern "C" vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
 extern "C" int snprintf(char *str, size_t size, const char *format, ...);
@@ -25,6 +25,7 @@ extern "C" volatile uint32_t pbam_usb_id;
 extern "C" volatile uint32_t pbam_usb_ev;
 
 static PbamTouchReport g_fingers = {};
+static PbamSecTouchStatus g_touch_status = {};
 
 extern "C" volatile uint32_t pbam_touch_mode = 0;
 extern "C" volatile uint32_t pbam_touch_id = 0;
@@ -50,6 +51,15 @@ extern "C" void pbam_touch_bus_status(char *line, size_t capacity) {
         "[TPBUS] id=%06x integrity=%02x device=%08x clear=%d sense=%d polls=%u irq_low=%u gpio65=%u empty=%u fail=%u last_error=%d\n",
         pbam_touch_id, g_firmware_integrity, g_device_id, g_clear_rc, g_sense_rc, g_polls,
         g_irq_low, g_pbam_touch_g65, g_empty, g_read_fail, g_last_read_error);
+}
+
+// Status fields are sampled only; serial diagnostics never consume the FIFO.
+extern "C" void pbam_touch_controller_status(char *line, size_t capacity) {
+    snprintf(line, capacity,
+        "[TPSTAT] events=%u boot=%u palm=%u full=%u esd=%u raw=%08x%08x cmd=%02x rc=%d\n",
+        g_touch_status.events, g_touch_status.boots, g_touch_status.palms,
+        g_touch_status.queueFull, g_touch_status.esd, g_touch_status.raw0,
+        g_touch_status.raw1, g_touch_status.lastCommand, g_touch_status.lastResult);
 }
 
 static vm_offset_t g_gcc_va = 0;
@@ -486,6 +496,10 @@ static int pbam_touch_xfer(uint8_t reg, uint8_t *rbuf, uint32_t rlen) {
     return pbam_gpio_i2c_xfer(SEC_ADDR, &w, 1u, rbuf, rlen);
 }
 
+static int pbam_touch_command(uint8_t command) {
+    return pbam_gpio_i2c_xfer(SEC_ADDR, &command, 1u, nullptr, 0u);
+}
+
 static bool pbam_is_sec_id(const uint8_t id[3]) {
     return id[0] == 0xacu && id[1] == 0x7au && id[2] == 0x70u;
 }
@@ -541,6 +555,9 @@ static void pbam_touch_poll_thread(void *param __unused, wait_result_t wr __unus
                     g_pbam_touch_raw = ((uint32_t)ev[0] << 24) | ((uint32_t)ev[1] << 16) |
                                        ((uint32_t)ev[2] << 8) | (uint32_t)ev[3];
                     g_fingers.update(tid, st, x, y, pbam_touch_hid_emit);
+                } else if (g_touch_status.handle(ev, g_fingers, pbam_touch_hid_emit,
+                                                  pbam_touch_command)) {
+                    break;
                 }
             }
             g_fingers.flush(pbam_touch_hid_emit);
