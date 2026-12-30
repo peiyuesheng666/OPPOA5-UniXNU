@@ -11,6 +11,7 @@ import subprocess
 import sys
 import time
 import winreg
+from serial_events import SerialEvents
 
 NO_WIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 GENERIC_READ = 0x80000000
@@ -140,7 +141,8 @@ def capture_serial(port: str, log_path: Path, stop_flag: list[bool], send_cmd: s
         read_n = wintypes.DWORD(0)
         sent_status = False
         t0 = time.monotonic()
-        with log_path.open("ab") as lf:
+        events = SerialEvents()
+        with log_path.open("ab") as lf, log_path.with_suffix('.events').open('a', encoding='utf-8') as ef:
             while not stop_flag[0] and (time.monotonic() - t0) < duration:
                 if not sent_status and (time.monotonic() - t0) > 1.2:
                     sent_status = True
@@ -173,6 +175,10 @@ def capture_serial(port: str, log_path: Path, stop_flag: list[bool], send_cmd: s
                     lf.write(chunk)
                     lf.flush()
                     info["bytes"] += len(chunk)
+                    for event in events.feed(chunk):
+                        print(event, file=ef, flush=True)
+                        if 'I2C_SAMPLE:' not in event:
+                            print(event, flush=True)
                 else:
                     time.sleep(0.03)
     finally:
