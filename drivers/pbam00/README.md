@@ -53,8 +53,9 @@ USB GCC mapping stops before these offsets. Raw values support power/clock
 bring-up; the command neither wakes the GPU nor reads the GPU/SMMU blocks, and
 its output does not prove execution or a working renderer. The board's live
 clock provider is `qcom,gcc-gfx-sdm450`; its voltage/frequency settings must not
-be inferred from the base MSM8953 table. This addition is awaiting inclusion
-in a future candidate and an attended XNU phone test; v375 is unchanged.
+be inferred from the base MSM8953 table. This addition is included in the
+offline-audited v376 candidate; an attended XNU phone test is still pending.
+The earlier v375 candidate is preserved.
 
 ### Explicit CPU-only staging from the XNU console
 
@@ -79,10 +80,23 @@ this polled USB console; the command is opt-in, not an IRQ/boot callback.
 
 This path does not access GPU/SMMU MMIO, change power/clocks, authenticate ZAP,
 route streams or submit commands. `cpu_prepared=1 execution=unverified` means
-exactly that. Firmware must later be placed into the candidate's Data image by
-the authorized local deployment workflow, with the stated ownership/mode;
-this feature does not itself deploy files or alter the existing v375 candidate.
-It is object-compiled and host-tested. The raw PBAM00 XNU kernel also links with no undefined symbols; debug-symbol generation warnings were retained. It has **not** been prelinked into a new iOS candidate, packaged, deployed or executed on the phone.
+exactly that. Firmware is **not yet installed**. XNU mounts a separate Data
+filesystem at `/private/var`, preferring its existing persistent eMMC-backed
+contents. Copying files to a Recovery directory or changing only the embedded
+fallback Data image does not establish that these paths exist in XNU. A local
+installation workflow into the actual mounted Data filesystem is still required;
+replacing the entire persistent Data image is not an installation step.
+
+The implementation is object-compiled, host-tested and linked into the raw
+PBAM00 XNU kernel without undefined symbols; debug-symbol generation warnings
+were retained. It is also prelinked and packaged in v376. Local extraction of
+the final boot candidate verified its kernel identity, 65 resident spans,
+diagnostic flags, six fixed GPU strings and two 64-byte executable function
+prefixes. These checks do not prove complete function equivalence or runtime
+behavior. **v376 has not been flashed or executed on the phone**; v373 remains
+the last phone-tested version. Missing firmware is expected to make `gpu stage`
+reject its input. Neither GPU execution nor real-finger touch acceptance is
+verified.
 
 Host tests use production loader/command code with vnode and IOKit mocks and
 OpenSSL SHA256 (requires host OpenSSL headers/library):
