@@ -101,7 +101,9 @@ def find_pbam_com_port(baseline_ports: set[str]) -> str | None:
         return None
     if kind != winreg.REG_SZ or not re.fullmatch(r'COM[1-9]\d*', port):
         return None
-    if port in baseline_ports or 'usbser' not in list_com_ports().get(port, '').lower():
+    # The same exact, live USB serial may reuse a registry COM number.
+    # baseline_ports contains stale registry entries too; identity is above.
+    if 'usbser' not in list_com_ports().get(port, '').lower():
         return None
     return port
 

@@ -3,7 +3,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from scripts.pbam00 import serial_events
 
@@ -25,6 +25,16 @@ class MonitorTests(unittest.TestCase):
                     patch.object(monitor, 'time', Mock(monotonic=Mock(side_effect=range(100))))]:
             ctx.start()
             self.addCleanup(ctx.stop)
+
+    def test_exact_live_serial_can_reuse_baseline_com_number(self):
+        key = MagicMock()
+        with patch.object(monitor, 'locate_node', return_value=0) as locate, \
+                patch.object(monitor.winreg, 'OpenKey', return_value=key), \
+                patch.object(monitor.winreg, 'QueryValueEx', return_value=('COM29', monitor.winreg.REG_SZ)), \
+                patch.object(monitor, 'list_com_ports', return_value={'COM29': r'\Device\USBSER000'}):
+            self.assertEqual(monitor.find_pbam_com_port({'COM29'}), 'COM29')
+            locate.return_value = 1
+            self.assertIsNone(monitor.find_pbam_com_port({'COM29'}))
 
     def test_retry_then_passive_reconnect(self):
         self.k.CreateFileW.side_effect = [monitor.INVALID_HANDLE_VALUE, 1, 2]
