@@ -1,0 +1,93 @@
+# PBAM00 SMD/RPM transport contract
+
+Status: protocol/resource audit, not a running RPM transport. Real touch
+acceptance and GPU execution remain unverified. The current `gpu smem` command
+captures allocator metadata only; it does not read a channel table or FIFO.
+
+## Sources and resource identity
+
+Protocol source is `peiyuesheng666/android_kernel_OPPO_A5` commit
+`1861890f9c72331083302571733c2c8e1e6d4985`, with clean source files:
+
+- `drivers/soc/qcom/smem.c`, `qcom_smem_get()` (line 684).
+- `drivers/rpmsg/qcom_smd.c`, the structure definitions, allocation scanner,
+  `qcom_smd_create_channel()`, reset/open/send and notification functions.
+
+The archived PBAM00 Recovery runtime FDT SHA256 is
+`d85ccdcbd5b713283a70ba66407eb9e6c788fb4b07060510978bb16cc094504b`.
+Under `/soc/qcom,smem@86300000/qcom,smd-rpm` it declares edge 15,
+IRQ offset 0, mask 1 and interrupt `<0 168 1>` (GIC INTID 200).
+The parent's `irq-reg-base` resource is `0x0b011008/4`; the matching pinned
+legacy-edge implementation writes mask 1 to that word to notify RPM, without
+reading or modifying neighboring bits. These are resource declarations, not
+proof that an XNU interrupt handler owns INTID 200 or that any notification
+has succeeded. Do not substitute another SoC's APCS mailbox.
+
+`/soc/qcom,rpm-smd` declares `rpm_requests`, edge 15. SMEM item IDs 18/342
+are historical observations, never fixed channel identity. Discover both
+allocation tables (13/266), select exact NUL-terminated `rpm_requests` on packet
+edge 15 and resolve the info/FIFO items from its CID. Reject duplicates,
+unsupported formats, overlaps, bounds errors and unavailable allocated tables.
+
+## Publication and diagnostic capture
+
+`qcom_smem_get()` takes S:3 while looking up allocator entries, then releases
+it before returning the item pointer. The scanner accesses the channel table
+after that release. Thus the allocator lock does not establish a transaction
+covering the SMD table or channel-info fields. The remote processor publishes
+channel entries and signals the APPS edge; the source describes channels as
+persistent allocations whose state changes rather than deallocation.
+
+A bounded diagnostic can take allocator snapshots, map only validated table
+and info ranges read-only, and compare separated samples with device ordering
+barriers and a second allocator lookup. Differences must invalidate its result.
+Identical samples are only repeatable observations: they cannot exclude ABA,
+prove a coherent remote transaction or grant ownership. No FIFO data needs to
+be mapped/read for this diagnostic. Never log arbitrary shared-memory contents.
+The snapshots belong on resident heap storage, not the kernel thread stack;
+page-rounded mappings must stay inside verified resources and outside XNU RAM.
+
+## One APPS owner and explicit handshake
+
+All APPS S:3 use shares the existing USB owner's local gate. All future RPM
+clients (GPU, clocks, Wi-Fi, regulators) must share one channel/exchange owner,
+message-ID namespace and serialization mechanism, rather than opening private
+instances. An inherited APPS lock is never reset. An inherited `OPENED` channel
+is not evidence that this owner performed the handshake or drained old replies.
+
+The pinned Linux `qcom_smd_create_channel()` calls reset: it changes TX state,
+flags, TX head and RX tail, then notifies the remote. It is a mutating operation,
+not read-only discovery, and must not be invoked by a metadata command. Opening
+uses CLOSED -> OPENING -> OPENED with bounded remote-state observation and
+notifications. A future owner must establish exclusive APPS use, reconcile
+inherited state/old messages, and implement this transition before accepting
+power clients. Do not clear all SMEM, reset RPM, or overwrite remote-owned
+indices as a shortcut. Treat reset/timeout as loss of the exchange and reconcile
+supply state before further requests.
+
+## Packet transport and supply success
+
+Byte-flag info pairs are 40 bytes, word-flag pairs 88 bytes. A direction has
+state, eight flags, tail, head; tail/head offsets are 12/16 or 36/40. Each packet
+has a 20-byte little-endian header; its first word is payload length. Each FIFO
+half has power-of-two geometry. Head/tail ownership, wrap, ring capacity
+(including the header and the reserved empty slot), word alignment and local
+serialization must all be checked. Publish payload/index/flags with device
+ordering before notification; observe remote publication before consuming.
+Do not assume a single head read guarantees a full packet.
+
+The existing `PbamRpmV0Exchange` and S2 vote policy are codecs/state only. Connect
+them to the actual owned SMD send/receive path; only a validated ACK matching
+the pending ID can establish a successful supply vote. Stale replies, malformed
+lengths, remote closure, notification errors and timeouts must never be promoted
+to successful power-up or silently retried. Supply ACKs still do not prove GDSC,
+clock, authenticated PAS13, SMMU, GPU completion or hardware 3D operation.
+
+## Validation boundary
+
+Keep raw host and phone output and register every attempt with `report.py`.
+Synthetic and IOKit mock tests can verify bounds/ordering/lifetime logic but
+cannot establish remote publication, electrical behavior or hardware ownership.
+No candidate is tested until it is run on the identified, attended PBAM00 under
+the existing pstore/watchdog/security-chain constraints. No image, partition or
+pixel readback verification is permitted.
