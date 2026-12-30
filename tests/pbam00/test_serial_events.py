@@ -1,0 +1,50 @@
+import unittest
+
+from scripts.pbam00.serial_events import SerialEvents, TouchCapture
+
+
+class CaptureTests(unittest.TestCase):
+    def setUp(self):
+        self.events = SerialEvents()
+        self.capture = TouchCapture()
+
+    def feed(self, line, now):
+        kinds = []
+        for b in (line + '\r\n').encode():
+            for event in self.events.feed(bytes([b])):
+                kind = event.split(':', 1)[0].split()[1]
+                kinds.append(kind)
+                self.capture.observe(kind, now)
+        return kinds
+
+    def test_confirmation_and_samples(self):
+        poll = self.capture.poll
+        self.assertIsNone(poll(1))
+        self.feed('[TOUCH] trace ON', 2)
+        self.assertEqual(poll(2), 'tune 37')
+        self.assertIsNone(poll(3))
+        self.feed('[TUNE] set 0x37', 4)
+        self.assertIsNone(poll(5))
+        self.feed('[PBAM00] TPD:G HID:rdy=1 drv=1 err=0', 6)
+        self.assertEqual(poll(6), 'fb')
+        self.assertEqual(self.feed('[T] TPD:G tid=1 st=1', 6.5), ['I2C_SAMPLE'])
+        self.assertIsNone(poll(7.1))
+        self.feed('[CH0] idx=1 tch=0', 7.9)
+        self.assertIsNone(poll(8))
+        self.assertEqual(poll(8.5), 'fb')
+        self.assertIsNone(poll(12))
+        self.assertEqual(self.feed('[SWIPE] rpt:0->21', 14), ['INJECTION'])
+        self.assertEqual(poll(15), 'fb')
+        self.feed('panic(cpu 0)', 16)
+        self.feed('[TAP] rpt:21->26', 17)
+        self.assertIsNone(poll(18))
+
+    def test_error_and_frame_boundaries(self):
+        self.assertEqual(self.feed('[PBAM00] TPD:F HID:rdy=1 drv=1 err=0', 1), ['TOUCH_INIT_ERROR'])
+        self.assertEqual(self.feed('[STAT] HID:rdy=1 drv=1 err=2af', 2), ['HID_ERROR'])
+        self.assertEqual(self.feed('[VBL] sent=0 err=0x02', 3), ['VBL_ERROR'])
+        self.assertFalse(self.capture.ready)
+        for i in range(2):
+            self.assertEqual(self.feed('[EV] nch=2', i), ['HID_FRAME'])
+            self.assertEqual(self.feed('[CH0] idx=0 tch=1', i), ['HID_CONTACT'])
+            self.assertEqual(self.feed('[CH1] idx=0 tch=0', i), ['DUPLICATE_CONTACT_INDEX'])

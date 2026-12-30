@@ -11,7 +11,7 @@ import subprocess
 import sys
 import time
 import winreg
-from serial_events import SerialEvents
+from serial_events import SerialEvents, TouchCapture
 
 NO_WIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 GENERIC_READ = 0x80000000
@@ -106,7 +106,7 @@ def find_pbam_com_port(baseline_ports: set[str]) -> str | None:
     return port
 
 
-def capture_serial(port: str, log_path: Path, stop_flag: list[bool], send_cmd: str | None = None, duration: float = 480.0) -> dict:
+def capture_serial(port: str, log_path: Path, stop_flag: list[bool], send_cmd: str | None = None, duration: float = 480.0, *, v370_trace=False) -> dict:
     info = {"port": port, "bytes": 0, "opened": False, "error": None}
     if not port or find_pbam_com_port(set()) != port:
         info['error'] = 'not the live PBAM00 serial interface'
@@ -142,13 +142,25 @@ def capture_serial(port: str, log_path: Path, stop_flag: list[bool], send_cmd: s
         sent_status = False
         t0 = time.monotonic()
         events = SerialEvents()
+        capture = TouchCapture() if v370_trace else None
         with log_path.open("ab") as lf, log_path.with_suffix('.events').open('a', encoding='utf-8') as ef:
             while not stop_flag[0] and (time.monotonic() - t0) < duration:
+                auto = None
                 if not sent_status and (time.monotonic() - t0) > 1.2:
                     sent_status = True
-                    cmd = ((send_cmd or "s") + "\r\n").encode("ascii")
+                    auto = send_cmd or 's'
+                elif capture and sent_status and not cmd_file.exists():
+                    auto = capture.poll(time.monotonic())
+                if auto:
+                    cmd = (auto + "\r\n").encode("ascii")
                     wn = wintypes.DWORD(0)
-                    k32.WriteFile(h, cmd, len(cmd), ctypes.byref(wn), None)
+                    ok = k32.WriteFile(h, cmd, len(cmd), ctypes.byref(wn), None)
+                    if not ok or wn.value != len(cmd):
+                        info['tx_error'] = f'{auto}: {wn.value}/{len(cmd)} bytes'
+                        print('TX_ERROR', info['tx_error'], file=ef, flush=True)
+                        capture = None  # keep receiving raw logs
+                    else:
+                        print(f'USB_RX+{events.offset + len(events.pending)} AUTO: {auto}', file=ef, flush=True)
                 # Poll interactive command drop-file
                 if cmd_file.exists():
                     try:
@@ -177,7 +189,10 @@ def capture_serial(port: str, log_path: Path, stop_flag: list[bool], send_cmd: s
                     info["bytes"] += len(chunk)
                     for event in events.feed(chunk):
                         print(event, file=ef, flush=True)
-                        if 'I2C_SAMPLE:' not in event:
+                        kind = event.split(':', 1)[0].split()[1]
+                        if capture:
+                            capture.observe(kind, time.monotonic())
+                        if kind not in ('I2C_SAMPLE', 'HID_FRAME', 'HID_CONTACT', 'HID_READY'):
                             print(event, flush=True)
                 else:
                     time.sleep(0.03)

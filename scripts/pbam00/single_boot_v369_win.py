@@ -100,7 +100,8 @@ def usb_watcher(baseline_ports, log_path):
         if port:
             usb_result['found_port'] = port
             print(f'USB_SERIAL_PORT_FOUND={port}', flush=True)
-            cap = usbmon.capture_serial(port, log_path, stop_usb, send_cmd='t' if tag == 'v370' else 's', duration=max(5.0, t_end - time.monotonic()))
+            cap = usbmon.capture_serial(port, log_path, stop_usb, send_cmd='t' if tag == 'v370' else 's',
+                                        duration=max(5.0, t_end - time.monotonic()), v370_trace=tag == 'v370')
             usb_result.update(cap)
             break
         time.sleep(0.4)
