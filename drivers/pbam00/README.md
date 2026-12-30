@@ -192,8 +192,11 @@ python scripts/pbam00/gpu_firmware_upload_win.py --attended
 
 Inputs default to ignored `out/adreno-firmware`. A new directory under ignored
 `out/test-logs/gpu-com-upload-*` receives `rx.raw.log`, payload-free TX/ACK events
-and a summary. If a later step fails, the summary lists any earlier acknowledged
-file commits. The tool sends only `gpu fw status/begin/data/commit`; it does not
+and a summary. Every native attempt, including failures, invokes the project
+`report.py` through silent Ubuntu-22.04 WSL; its stdout/stderr and return code
+are retained. A reporting failure leaves the installation result intact but
+makes the tool exit unsuccessfully. If a later step fails, the summary lists any
+earlier acknowledged file commits. The tool sends only `gpu fw status/begin/data/commit`; it does not
 flash, reboot, issue `gpu stage`, read installed files back, or access GPU/SMMU
 registers. A successful summary proves write/close ACKs, not power-loss durability
 or GPU execution. It is not compatible with the frozen v376 console protocol.

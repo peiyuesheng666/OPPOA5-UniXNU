@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import subprocess
 
 try:
     from .gpu_firmware_upload import UploadError, UploadSession, load_firmware
@@ -116,6 +117,41 @@ def run(files, evidence, monitor):
     return summary
 
 
+def wsl_project_path():
+    return '/mnt/' + ROOT.drive[0].lower() + ROOT.as_posix()[2:]
+
+
+def record_result(evidence, summary):
+    """Register every native attempt, including failure, through Ubuntu WSL."""
+    project = wsl_project_path()
+    message = ('[真机 b658f72c / Windows USB I/O] 普通GPU微码COM安装 — '
+               + summary['status'] + '；已确认commit=' + ','.join(summary['committed'])
+               + '；' + summary.get('error', '') + '；证据 '
+               + evidence.relative_to(ROOT).as_posix()
+               + '；不回读、不重启、不刷写分区；不是GPU执行证据。')
+    message = ' '.join(message.splitlines())
+    command = ['wsl.exe', '-d', 'Ubuntu-22.04', '--', 'env',
+               'TMPDIR=/root/pbam00-build/.tmp', 'python3',
+               project + '/UniXNU-pbam00/scripts/report.py', message]
+    (evidence / 'report.command.json').write_text(json.dumps(command, ensure_ascii=False), encoding='utf-8')
+    rc, stdout, stderr = 'ERROR', b'', b''
+    try:
+        process = subprocess.run(command, capture_output=True, timeout=30,
+                                 creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        rc, stdout, stderr = process.returncode, process.stdout, process.stderr
+    except subprocess.TimeoutExpired as error:
+        rc, stdout, stderr = 'TIMEOUT', error.stdout or b'', error.stderr or b''
+    except OSError as error:
+        stderr = str(error).encode('utf-8')
+    (evidence / 'report.stdout').write_bytes(stdout)
+    (evidence / 'report.stderr').write_bytes(stderr)
+    (evidence / 'report.rc').write_text(str(rc), encoding='utf-8')
+    summary['report_recorded'] = rc == 0
+    summary['report_rc'] = rc
+    (evidence / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n', encoding='utf-8')
+    return rc == 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--attended', action='store_true', required=True,
@@ -134,10 +170,11 @@ def main():
         except ImportError:
             import usb_serial_monitor_win as monitor
         summary = run(files, evidence, monitor)
+        record_result(evidence, summary)
     except (UploadError, OSError) as error:
         parser.exit(1, str(error) + '\n')
     print(json.dumps(summary), flush=True)
-    return 0 if summary['status'] == 'WRITE_CLOSE_ACKNOWLEDGED' else 1
+    return 0 if summary['status'] == 'WRITE_CLOSE_ACKNOWLEDGED' and summary['report_recorded'] else 1
 
 
 if __name__ == '__main__':

@@ -228,6 +228,47 @@ class WindowsAdapterTests(unittest.TestCase):
         m.k32.CloseHandle.assert_called_once_with(123)
 
 
+class NativeRoundEvidenceTests(unittest.TestCase):
+    def test_failed_session_retains_raw_and_partial_commit_state(self):
+        peer = Peer(lambda p,o,a: b'panic(cpu 0: fault\n')
+        peer.port, peer.close = 'COM29', Mock()
+        with tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR')) as directory:
+            evidence = Path(directory)
+            files = {k: bytes(n) for k, (_, n) in upload.FIRMWARE.items()}
+            pins = {upload.FIRMWARE[k][0]: hashlib.sha256(v).hexdigest() for k,v in files.items()}
+            with patch.object(win, 'WindowsSerial', return_value=peer), patch.dict(upload.INPUTS, pins):
+                result = win.run(files, evidence, Mock())
+            self.assertEqual(result['status'], 'FAILED')
+            self.assertEqual(peer.sent, [b'gpu fw status\r\n'])
+            self.assertEqual((evidence/'rx.raw.log').read_bytes(), b'panic(cpu 0: fault\n')
+            self.assertEqual(json.loads((evidence/'summary.json').read_text())['committed'], [])
+            peer.close.assert_called_once()
+
+    def test_attempt_reporting_success_failure_timeout_and_launch_error(self):
+        with tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR')) as directory:
+            evidence = Path(directory)
+            for outcome in (Mock(returncode=0, stdout=b'ok', stderr=b''),
+                            Mock(returncode=2, stdout=b'', stderr=b'failed'),
+                            subprocess.TimeoutExpired('wsl.exe', 30, output=b'partial', stderr=b'timeout'),
+                            OSError('WSL unavailable')):
+                summary = {'status': 'FAILED', 'committed': ['pm4'], 'error': 'disconnected'}
+                with patch.object(win, 'ROOT', evidence.parent), \
+                        patch.object(win, 'wsl_project_path', return_value='/mnt/c/project'), \
+                        patch.object(win.subprocess, 'run', side_effect=outcome if isinstance(outcome, Exception) else None,
+                                     return_value=outcome) as call:
+                    ok = win.record_result(evidence, summary)
+                self.assertEqual(ok, not isinstance(outcome, Exception) and outcome.returncode == 0)
+                args = call.call_args
+                self.assertEqual(args.args[0][:4], ['wsl.exe', '-d', 'Ubuntu-22.04', '--'])
+                self.assertEqual(args.kwargs['timeout'], 30)
+                self.assertEqual(args.args[0][-2], '/mnt/c/project/UniXNU-pbam00/scripts/report.py')
+                self.assertIn('commit=pm4', args.args[0][-1])
+                self.assertEqual(json.loads((evidence/'summary.json').read_text())['report_recorded'], ok)
+                self.assertTrue((evidence/'report.rc').is_file())
+                if isinstance(outcome, subprocess.TimeoutExpired):
+                    self.assertEqual((evidence/'report.stdout').read_bytes(), b'partial')
+
+
 @unittest.skipUnless(os.environ.get('PBAM_ADRENO_LOCAL_FIRMWARE'), 'local pinned inputs not supplied')
 class ProductionHandlerInteropTests(unittest.TestCase):
     def test_python_sender_against_cpp_handler_and_vfs(self):
