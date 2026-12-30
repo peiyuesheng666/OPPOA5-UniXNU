@@ -144,43 +144,51 @@ def capture_serial(port: str, log_path: Path, stop_flag: list[bool], send_cmd: s
         events = SerialEvents()
         capture = TouchCapture() if v370_trace else None
         with log_path.open("ab") as lf, log_path.with_suffix('.events').open('a', encoding='utf-8') as ef:
+            events.offset = lf.tell()
+
+            def send(command, source):
+                offset = lf.tell()
+                payload = (command + '\r\n').encode('ascii')
+                written = wintypes.DWORD(0)
+                ok = k32.WriteFile(h, payload, len(payload), ctypes.byref(written), None)
+                if not ok or written.value != len(payload):
+                    info['tx_error'] = f'{source} {command}: {written.value}/{len(payload)} bytes'
+                    print(f'USB_RX+{offset} TX_ERROR:', info['tx_error'], file=ef, flush=True)
+                    return False
+                print(f'USB_RX+{offset} {source}: {command}', file=ef, flush=True)
+                return True
+
             while not stop_flag[0] and (time.monotonic() - t0) < duration:
                 auto = None
-                if not sent_status and (time.monotonic() - t0) > 1.2:
+                if events.panicked or 'tx_error' in info:
+                    pass  # Keep draining the device but never issue automatic commands.
+                elif not sent_status and (time.monotonic() - t0) > 1.2:
                     sent_status = True
                     auto = send_cmd or 's'
                 elif capture and sent_status and not cmd_file.exists():
                     auto = capture.poll(time.monotonic())
                 if auto:
-                    cmd = (auto + "\r\n").encode("ascii")
-                    wn = wintypes.DWORD(0)
-                    ok = k32.WriteFile(h, cmd, len(cmd), ctypes.byref(wn), None)
-                    if not ok or wn.value != len(cmd):
-                        info['tx_error'] = f'{auto}: {wn.value}/{len(cmd)} bytes'
-                        print('TX_ERROR', info['tx_error'], file=ef, flush=True)
-                        capture = None  # keep receiving raw logs
-                    else:
-                        print(f'USB_RX+{events.offset + len(events.pending)} AUTO: {auto}', file=ef, flush=True)
+                    send(auto, 'AUTO')
                 # Poll interactive command drop-file
-                if cmd_file.exists():
+                if not events.panicked and 'tx_error' not in info and cmd_file.exists():
                     try:
                         raw_cmd = cmd_file.read_text("utf-8", errors="replace")
                         if raw_cmd.strip():
                             cmd_file.unlink(missing_ok=True)
                             for ln in raw_cmd.splitlines():
                                 ln = ln.strip()
-                                if ln:
-                                    payload = (ln + "\r\n").encode("ascii", errors="ignore")
-                                    wn = wintypes.DWORD(0)
-                                    k32.WriteFile(h, payload, len(payload), ctypes.byref(wn), None)
-                                    lf.write(f"\n>>> CMD: {ln}\n".encode("utf-8"))
-                                    lf.flush()
+                                if ln and not ln.isascii():
+                                    print('TX_REJECTED: non-ASCII command', file=ef, flush=True)
+                                    break
+                                if ln and not send(ln, 'CMD'):
+                                    break
                     except OSError:
                         pass
                 ok = k32.ReadFile(h, buf, len(buf), ctypes.byref(read_n), None)
                 if not ok:
                     err = ctypes.get_last_error()
                     info["error"] = f"ReadFile ended err={err}"
+                    print(f'USB_RX+{lf.tell()} DISCONNECT: {info["error"]}', file=ef, flush=True)
                     break
                 if read_n.value > 0:
                     chunk = buf.raw[: read_n.value]
@@ -190,6 +198,8 @@ def capture_serial(port: str, log_path: Path, stop_flag: list[bool], send_cmd: s
                     for event in events.feed(chunk):
                         print(event, file=ef, flush=True)
                         kind = event.split(':', 1)[0].split()[1]
+                        if events.panicked:
+                            info['panic'] = True
                         if capture:
                             capture.observe(kind, time.monotonic())
                         if kind not in ('I2C_SAMPLE', 'HID_FRAME', 'HID_CONTACT', 'HID_READY'):

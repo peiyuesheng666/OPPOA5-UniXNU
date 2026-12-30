@@ -48,3 +48,15 @@ class CaptureTests(unittest.TestCase):
             self.assertEqual(self.feed('[EV] nch=2', i), ['HID_FRAME'])
             self.assertEqual(self.feed('[CH0] idx=0 tch=1', i), ['HID_CONTACT'])
             self.assertEqual(self.feed('[CH1] idx=0 tch=0', i), ['DUPLICATE_CONTACT_INDEX'])
+
+    def test_panic_without_terminator(self):
+        self.feed('[TOUCH] trace ON', 1)
+        self.assertEqual(list(self.events.feed(b'boot\r\npan')), [])
+        offset = self.events.offset
+        self.assertEqual(list(self.events.feed(b'ic(cpu 0')),
+                         [f'USB_RX+{offset} PANIC_PARTIAL: panic(cpu 0'])
+        self.assertTrue(self.events.panicked)
+        self.capture.observe('PANIC_PARTIAL', 2)
+        self.assertIsNone(self.capture.poll(3))
+        self.assertEqual(list(self.events.feed(b')')), [])
+        self.assertEqual(list(self.events.feed(b'\n')), [f'USB_RX+{offset} PANIC: panic(cpu 0)'])

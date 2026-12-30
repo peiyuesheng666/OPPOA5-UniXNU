@@ -1,12 +1,15 @@
 """Classify complete USB lines without modifying or replaying the serial stream."""
 import re
 
+PANIC = re.compile(r'\bpanic(?:\(|:| cpu)|\bkernel panic\b', re.I)
+
 
 class SerialEvents:
     def __init__(self):
         self.pending = b''
         self.offset = 0
         self.indices = set()
+        self.panicked = False
 
     def feed(self, data):
         parts = (self.pending + data).split(b'\n')
@@ -16,14 +19,22 @@ class SerialEvents:
             self.offset += len(raw) + 1
             line = raw.rstrip(b'\r').decode('ascii', 'replace')
             kind = self.classify(line)
+            if kind == 'PANIC':
+                self.panicked = True
             if kind:
                 yield f'USB_RX+{offset} {kind}: {line}'
+        # A reset can interrupt panic output before a newline arrives.
+        if not self.panicked and self.pending:
+            tail = self.pending.decode('ascii', 'replace')
+            if PANIC.search(tail):
+                self.panicked = True
+                yield f'USB_RX+{self.offset} PANIC_PARTIAL: {tail}'
         if len(self.pending) > 8192:
             self.offset += len(self.pending) - 8192
             self.pending = self.pending[-8192:]
 
     def classify(self, line):
-        if re.search(r'\bpanic(?:\(|:| cpu)|\bkernel panic\b', line, re.I):
+        if PANIC.search(line):
             return 'PANIC'
         if line.startswith('[EV]'):
             self.indices.clear()
@@ -68,7 +79,7 @@ class TouchCapture:
         self.stopped = False
 
     def observe(self, kind, now):
-        if kind == 'PANIC':
+        if kind in ('PANIC', 'PANIC_PARTIAL'):
             self.stopped = True
         elif kind == 'TRACE_ON':
             self.trace = True
