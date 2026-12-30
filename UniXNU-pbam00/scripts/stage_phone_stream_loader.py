@@ -15,12 +15,13 @@ import importlib.util
 import os
 import shutil
 import struct
+import subprocess
 import zlib
 from stage_guard_epoch_profile import ROOT, PKG
 from stage_carrier_phone_loader import budget_journal
 
 
-def build_phone_xnu_adt_header(dest_path):
+def build_phone_xnu_adt_header(dest_path, *, resource_fdt=None):
     """Build PBAM00 XNU-8792 boot ADT (real SDM450 GIC/timer + random-seed/NVRAM/cpus)."""
     spec = importlib.util.spec_from_file_location('pbam_adt', ROOT / 'UniXNU-pbam00/dts/xnu8792/build_adt.py')
     adt = importlib.util.module_from_spec(spec)
@@ -134,6 +135,24 @@ def build_phone_xnu_adt_header(dest_path):
         ),
     )
     blob = adt.align_wide_properties(raw)
+    if resource_fdt is not None:
+        # The embedded tree replaces the FAT ADT. Append board metadata here,
+        # preserving every existing boot property and its wide-value alignment.
+        resource_fdt = Path(resource_fdt)
+        source = resource_fdt.read_bytes()
+        spec = importlib.util.spec_from_file_location(
+            'pbam_smem_adt', ROOT / 'scripts/pbam00/patch_smem_adt.py')
+        resources = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(resources)
+        def get(path, key, kind):
+            values = subprocess.check_output(
+                ['fdtget', '-d', '', '-t' + kind, str(resource_fdt), path, key],
+                text=True).split()
+            return values if kind == 's' else [int(v, 16) for v in values]
+        resources.resource_properties(get)
+        if resource_fdt.read_bytes() != source:
+            raise ValueError('resource FDT changed during validation')
+        blob = resources.patch(blob, hashlib.sha256(source).digest())
     lines = ['#pragma once', f'STATIC CONST UINT8 mPbamPhoneAdt[{len(blob)}] = {{']
     for off in range(0, len(blob), 16):
         lines.append('  ' + ','.join(f'0x{b:02x}' for b in blob[off:off + 16]) + ',')
@@ -376,7 +395,7 @@ def stage(ws, *, enter_xnu=False):
         # v14: Embed PBAM00 XNU-8792 boot ADT (real SDM450 GIC/timer + random-seed/NVRAM/cpus)
         # and substitute it right after ReadFile(TreePath) before AdtNode validation.
         adt_hdr = target.parent / 'PbamPhoneAdt.h'
-        build_phone_xnu_adt_header(adt_hdr)
+        build_phone_xnu_adt_header(adt_hdr, resource_fdt=os.environ.get('PBAM_PHONE_RESOURCE_FDT'))
         t = t.replace('#include <Uefi.h>', '#include <Uefi.h>\n#include "PbamPhoneAdt.h"', 1)
         tree_mark = '  Status = ReadFile (Root, TreePath, SIZE_16MB, &Tree, &TreeSize);\n  if (EFI_ERROR (Status)) { goto Fail; }'
         assert t.count(tree_mark) == 1, 'ReadFile TreePath anchor missing'
