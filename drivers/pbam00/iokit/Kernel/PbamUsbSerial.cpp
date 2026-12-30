@@ -7,6 +7,7 @@
 #include <kern/thread.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "PbamSerialTx.h"
 
 extern "C" vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
 extern "C" vm_size_t ml_nofault_copy(vm_offset_t virtsrc, vm_offset_t virtdst, vm_size_t size);
@@ -65,52 +66,14 @@ extern "C" volatile uint32_t pbam_hid_err;
 extern "C" volatile uint32_t pbam_hid_tune;
 extern "C" volatile uint32_t pbam_edge_err;
 
-// Lock-free 64 KiB TX ring buffer (.bss — adds 0 bytes to kernel file size).
-static constexpr uint32_t TX_RING_SIZE = 65536u;
-static constexpr uint32_t TX_RING_MASK = TX_RING_SIZE - 1u;
-static char g_tx_ring[TX_RING_SIZE];
-static volatile uint32_t g_tx_head = 0;
-static volatile uint32_t g_tx_tail = 0;
+static PbamSerialTx g_tx = {};
 
 extern "C" void pbam_usb_putc(char c) {
-    uint32_t head = __atomic_load_n(&g_tx_head, __ATOMIC_RELAXED);
-    uint32_t tail = __atomic_load_n(&g_tx_tail, __ATOMIC_ACQUIRE);
-    if ((uint32_t)(head - tail) >= TX_RING_SIZE) {
-        return;
-    }
-    g_tx_ring[head & TX_RING_MASK] = c;
-    __atomic_store_n(&g_tx_head, head + 1u, __ATOMIC_RELEASE);
+    g_tx.write(&c, true);
 }
 
 extern "C" void pbam_usb_puts(const char *s) {
-    if (!s) return;
-    while (*s) {
-        char c = *s++;
-        if (c == '\n') {
-            pbam_usb_putc('\r');
-        }
-        pbam_usb_putc(c);
-    }
-}
-
-static uint32_t tx_ring_pop(char *dst, uint32_t max_len) {
-    uint32_t tail = __atomic_load_n(&g_tx_tail, __ATOMIC_RELAXED);
-    uint32_t head = __atomic_load_n(&g_tx_head, __ATOMIC_ACQUIRE);
-    uint32_t avail = (uint32_t)(head - tail);
-    if (avail > max_len) avail = max_len;
-    for (uint32_t i = 0; i < avail; i++) {
-        dst[i] = g_tx_ring[(tail + i) & TX_RING_MASK];
-    }
-    if (avail) {
-        __atomic_store_n(&g_tx_tail, tail + avail, __ATOMIC_RELEASE);
-    }
-    return avail;
-}
-
-static uint32_t tx_ring_avail(void) {
-    uint32_t head = __atomic_load_n(&g_tx_head, __ATOMIC_ACQUIRE);
-    uint32_t tail = __atomic_load_n(&g_tx_tail, __ATOMIC_ACQUIRE);
-    return (uint32_t)(head - tail);
+    g_tx.write(s, false);
 }
 
 // Physical bases (verified from a5-live-fdt.dtb & stock emmc_appsboot.mbn)
@@ -416,7 +379,7 @@ static void bulk_arm_out(void) {
 static void bulk_try_tx(void) {
     if (!g_configured || g_bulk_in_busy) return;
     char tmp[512];
-    uint32_t n = tx_ring_pop(tmp, (uint32_t)g_bulk_mps);
+    uint32_t n = g_tx.pop(tmp, (uint32_t)g_bulk_mps);
     if (!n) return;
     bcopy_local(g_dma_va + DMA_BUF_BULK_IN, tmp, n);
     dcache_clean(g_dma_va + DMA_BUF_BULK_IN, n);
@@ -606,7 +569,8 @@ static void emit_status(const char *tag) {
 
 static void emit_fb(void) {
     char ln[160];
-    snprintf(ln, sizeof(ln), "[FB] swaps=%u blits=%u\n", pbam_mfb_swaps, pbam_mfb_blits);
+    snprintf(ln, sizeof(ln), "[FB] swaps=%u blits=%u tx_drop=%u\n", pbam_mfb_swaps, pbam_mfb_blits,
+             __atomic_load_n(&g_tx.dropped, __ATOMIC_RELAXED));
     pbam_usb_puts(ln);
     snprintf(ln, sizeof(ln),
              "[VBL] reg=0x%x en=0x%x s72=%u sent=%u err=0x%x sel=0x%016llx:0x%016llx\n",
@@ -1112,7 +1076,7 @@ static void pbam_usb_thread(void *ctx __unused, wait_result_t wr __unused) {
         bulk_try_tx();
         if (g_flush_fast) {
             uint64_t deadline = now_ms() + 200u;
-            while (tx_ring_avail() > 0u && now_ms() < deadline) {
+            while (g_tx.available() > 0u && now_ms() < deadline) {
                 process_events();
                 bulk_try_tx();
                 udelay(100u);
