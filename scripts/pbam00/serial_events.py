@@ -11,6 +11,7 @@ class SerialEvents:
         self.pending = b''
         self.offset = 0
         self.indices = set()
+        self.expected_child = None
         self.panicked = False
         self.coords = None
         self.bus_counts = None
@@ -74,10 +75,17 @@ class SerialEvents:
             return self.bus_sample(line)
         if line.startswith('[EV]'):
             self.indices.clear()
+            self.expected_child = 0
             return 'HID_FRAME'
-        child = re.match(r'\[CH\d+\].*?\bidx=(\d+)', line)
+        child = re.match(r'\[CH(\d+)\].*?\bidx=(\d+)', line)
         if child:
-            index = int(child[1])
+            ordinal, index = map(int, child.groups())
+            # A lost EV header must not merge two independent CH0 samples.
+            if ordinal != self.expected_child:
+                self.indices.clear()
+                self.expected_child = None
+                return 'HID_FRAME_GAP'
+            self.expected_child += 1
             if index in self.indices:
                 return 'DUPLICATE_CONTACT_INDEX'
             self.indices.add(index)
@@ -143,7 +151,7 @@ class TouchCapture:
             self.tuned = True
         elif kind == 'HID_READY':
             self.ready = True
-        elif kind in ('I2C_DOWN', 'I2C_MOVE', 'I2C_UP', 'INJECTION', 'HID_CONTACT'):
+        elif kind in ('I2C_DOWN', 'I2C_MOVE', 'I2C_UP', 'INJECTION', 'HID_CONTACT', 'HID_FRAME_GAP'):
             self.next_sample = now + 0.5
 
     def poll(self, now):

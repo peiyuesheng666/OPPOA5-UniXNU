@@ -49,6 +49,15 @@ class CaptureTests(unittest.TestCase):
             self.assertEqual(self.feed('[CH0] idx=0 tch=1', i), ['HID_CONTACT'])
             self.assertEqual(self.feed('[CH1] idx=0 tch=0', i), ['DUPLICATE_CONTACT_INDEX'])
 
+    def test_missing_frame_header_is_not_a_duplicate_contact(self):
+        self.feed('[EV] nch=1', 1)
+        self.feed('[CH0] idx=1', 2)
+        self.feed('[T] EV] opt=0xb0G ev=65', 3)
+        self.assertEqual(self.feed('[CH0] idx=1', 4), ['HID_FRAME_GAP'])
+        self.assertEqual(self.feed('[CH1] idx=1', 5), ['HID_FRAME_GAP'])
+        self.feed('[EV] nch=1', 6)
+        self.assertEqual(self.feed('[CH0] idx=1', 7), ['HID_CONTACT'])
+
     def test_bus_samples_are_not_coordinates(self):
         def bus(polls, low=0, fail=0, empty=0, sense=0):
             return self.feed(f'[TPBUS] id=ac7a70 boot=80 clear=0 sense={sense} polls={polls} '
