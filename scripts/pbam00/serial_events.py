@@ -92,6 +92,8 @@ class SerialEvents:
             return 'HID_CONTACT'
         if line == '[TOUCH] trace ON':
             return 'TRACE_ON'
+        if line == '[TUNE] set 0x36':
+            return 'EVENT_LOG_NATIVE_EDGE'
         if line == '[TUNE] set 0x37':
             return 'EVENT_LOG_ON'
         if 'TPD:F' in line:
@@ -134,9 +136,10 @@ class SerialEvents:
 
 
 class TouchCapture:
-    """v370 only: 'fb' is counter-only on this audited kernel, unlike v369."""
+    """Only for audited counter-only fb builds (v370 onward)."""
 
-    def __init__(self):
+    def __init__(self, *, native_edge=False):
+        self.native_edge = native_edge
         self.trace = self.tuned = self.ready = self.sent_tune = False
         self.next_sample = None
         self.last_sample = None
@@ -147,7 +150,7 @@ class TouchCapture:
             self.stopped = True
         elif kind == 'TRACE_ON':
             self.trace = True
-        elif kind == 'EVENT_LOG_ON':
+        elif kind == ('EVENT_LOG_NATIVE_EDGE' if self.native_edge else 'EVENT_LOG_ON'):
             self.tuned = True
         elif kind == 'HID_READY':
             self.ready = True
@@ -159,7 +162,7 @@ class TouchCapture:
             return None
         if not self.sent_tune:
             self.sent_tune = True
-            return 'tune 37'
+            return 'tune 36' if self.native_edge else 'tune 37'
         if not self.tuned or not self.ready:
             return None
         if self.last_sample is None or (self.next_sample is not None and

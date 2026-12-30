@@ -44,7 +44,9 @@ volatile uint32_t pbam_hid_edge = 0;
 volatile uint32_t pbam_hid_flags = 0;
 volatile uint32_t pbam_hid_rcnt = 0;
 volatile uint32_t pbam_hid_err = 0;
-volatile uint32_t pbam_hid_tune = 0x17u;
+// Preserve the native edge mask. v371 tagged every sample in all six
+// failed gestures, including lifts. Bit 0 remains available for comparison.
+volatile uint32_t pbam_hid_tune = 0x16u;
 volatile uint32_t pbam_edge_err = 0u;
 
 // 10-finger 61-byte Report ID 0 Touch Screen descriptor (single report: 20D47 requires no Report ID prefix).

@@ -39,6 +39,16 @@ class CaptureTests(unittest.TestCase):
         self.feed('[TAP] rpt:21->26', 17)
         self.assertIsNone(poll(18))
 
+    def test_native_edge_control_requires_matching_ack(self):
+        self.capture = TouchCapture(native_edge=True)
+        self.feed('[TOUCH] trace ON', 1)
+        self.assertEqual(self.capture.poll(2), 'tune 36')
+        self.feed('[PBAM00] HID:rdy=1 drv=1 err=0', 3)
+        self.feed('[TUNE] set 0x37', 4)
+        self.assertIsNone(self.capture.poll(5))
+        self.feed('[TUNE] set 0x36', 6)
+        self.assertEqual(self.capture.poll(7), 'fb')
+
     def test_error_and_frame_boundaries(self):
         self.assertEqual(self.feed('[PBAM00] TPD:F HID:rdy=1 drv=1 err=0', 1), ['TOUCH_INIT_ERROR'])
         self.assertEqual(self.feed('[STAT] HID:rdy=1 drv=1 err=2af', 2), ['HID_ERROR'])
