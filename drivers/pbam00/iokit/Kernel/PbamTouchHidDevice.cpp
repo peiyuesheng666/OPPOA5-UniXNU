@@ -29,6 +29,7 @@ extern volatile uint32_t pbam_hid_err;
 extern volatile uint32_t pbam_hid_tune;
 extern volatile uint32_t pbam_edge_err;
 extern void pbam_usb_puts(const char *s);
+extern volatile uint32_t pbam_mfb_swaps, pbam_mfb_blits, pbam_mfb_vbl_sent;
 extern volatile uint32_t pbam_ipc_bb2sb_cnt;
 extern volatile uint32_t pbam_ipc_bb_user_cnt;
 extern int snprintf(char *str, size_t size, const char *format, ...);
@@ -226,9 +227,12 @@ static void dispatch(IOService *self, OSObject *event, IOOptionBits options) {
       const uint32_t *evData = *reinterpret_cast<const uint32_t *const *>(
           reinterpret_cast<const uint8_t *>(event) + 16);
       if (evData) {
-        char evln[96];
-        snprintf(evln, sizeof(evln), "[EV] opt=0x%x t=%u m=0x%x cm=0x%x nch=%u\n",
-                 evData[2], evData[8], evData[10], evData[11], nch);
+        char evln[192];
+        snprintf(evln, sizeof(evln), "[EV] opt=0x%x t=%u m=0x%x cm=0x%x nch=%u "
+                 "dispatch=%u swaps=%u blits=%u vbl=%u bb2sb=%u\n",
+                 evData[2], evData[8], evData[10], evData[11], nch,
+                 pbam_hid_disp, pbam_mfb_swaps, pbam_mfb_blits, pbam_mfb_vbl_sent,
+                 pbam_ipc_bb2sb_cnt);
         pbam_usb_puts(evln);
       }
       if (children && nch > 0u) {
@@ -239,7 +243,8 @@ static void dispatch(IOService *self, OSObject *event, IOOptionBits options) {
           const uint32_t *cd = *reinterpret_cast<const uint32_t *const *>(
               reinterpret_cast<const uint8_t *>(child) + 16);
           uint32_t copt = cd ? cd[2] : 0u;
-          uint32_t ctype = vcall<uint32_t, IOOptionBits>(child, kGetType, 0);
+          uint32_t eventType = vcall<uint32_t, IOOptionBits>(child, kGetType, 0);
+          int32_t transducer = vcall<int32_t, uint32_t, IOOptionBits>(child, kGetInteger, kType, 0);
           int32_t cidx = vcall<int32_t, uint32_t, IOOptionBits>(child, kGetInteger, kIndex, 0);
           int32_t cid = vcall<int32_t, uint32_t, IOOptionBits>(child, kGetInteger, kIdentity, 0);
           int32_t cx = vcall<int32_t, uint32_t, IOOptionBits>(child, kGetFixed, kX, 0);
@@ -250,8 +255,8 @@ static void dispatch(IOService *self, OSObject *event, IOOptionBits options) {
               vcall<int32_t, uint32_t, IOOptionBits>(child, kGetInteger, kMask, 0));
           char chln[160];
           snprintf(chln, sizeof(chln),
-                   "[CH%u] opt=0x%x t=%u idx=%d id=%d x=0x%x y=0x%x tch=%d rng=%d m=0x%x\n",
-                   ci, copt, ctype, cidx, cid, (unsigned)cx, (unsigned)cy, ctch, crng, cm);
+                   "[CH%u] opt=0x%x event=%u transducer=%d idx=%d id=%d x=0x%x y=0x%x tch=%d rng=%d m=0x%x\n",
+                   ci, copt, eventType, transducer, cidx, cid, (unsigned)cx, (unsigned)cy, ctch, crng, cm);
           pbam_usb_puts(chln);
         }
       }
@@ -593,7 +598,7 @@ extern "C" int pbam_touch_hid_start(void) {
   return 0;
 }
 
-extern "C" void pbam_touch_hid_emit(const uint8_t *report61) {
+static void submitReport(const uint8_t *report61, const char *source) {
   if (!pbam_hid_ready || !g_touch_hid || !g_hid_lock || !report61) {
     return;
   }
@@ -614,6 +619,13 @@ extern "C" void pbam_touch_hid_emit(const uint8_t *report61) {
   IOBufferMemoryDescriptor *buf =
       IOBufferMemoryDescriptor::withBytes(report61, 61, kIODirectionNone);
   if (buf) {
+    if (pbam_hid_tune & 0x20u) {
+      // Count includes a lifting finger. Do not infer it from child events.
+      char line[128];
+      snprintf(line, sizeof(line), "[RPT] src=%s count=%u first_id=%u flags=%u before=%u\n",
+               source, report61[60], report61[1], report61[0], pbam_hid_reports);
+      pbam_usb_puts(line);
+    }
     IOReturn rc = g_touch_hid->handleReport(buf, 0 /* kIOHIDReportTypeInput */, 0);
     buf->release();
     if (rc == kIOReturnSuccess) {
@@ -625,6 +637,14 @@ extern "C" void pbam_touch_hid_emit(const uint8_t *report61) {
     pbam_hid_err = 0x201u;
   }
   IOLockUnlock(g_hid_lock);
+}
+
+extern "C" void pbam_touch_hid_emit(const uint8_t *report61) {
+  submitReport(report61, "sec");
+}
+
+static void injectReport(const uint8_t *report61) {
+  submitReport(report61, "injected");
 }
 
 static bool safe_read64(uint64_t addr, uint64_t *out) {
@@ -810,8 +830,8 @@ extern "C" void pbam_hid_inject_swipe(uint32_t x0, uint32_t y0, uint32_t x1, uin
   for (uint32_t step = 0; step <= 20u; step++) {
     uint32_t px = (x0 * (20u - step) + x1 * step) / 20u;
     uint32_t py = (y0 * (20u - step) + y1 * step) / 20u;
-    gesture.update(1, !step ? 1 : step == 20 ? 3 : 2, px, py, pbam_touch_hid_emit);
-    gesture.flush(pbam_touch_hid_emit);
+    gesture.update(1, !step ? 1 : step == 20 ? 3 : 2, px, py, injectReport);
+    gesture.flush(injectReport);
     IOSleep(16);
   }
   snprintf(ln, sizeof(ln),
@@ -828,8 +848,8 @@ extern "C" void pbam_hid_inject_tap(uint32_t x, uint32_t y) {
   uint32_t b0 = pbam_ipc_bb2sb_cnt, u0 = pbam_ipc_bb_user_cnt;
   PbamTouchReport gesture = {};
   for (uint32_t step = 0; step <= 4u; step++) {
-    gesture.update(1, !step ? 1 : step == 4 ? 3 : 2, x, y, pbam_touch_hid_emit);
-    gesture.flush(pbam_touch_hid_emit);
+    gesture.update(1, !step ? 1 : step == 4 ? 3 : 2, x, y, injectReport);
+    gesture.flush(injectReport);
     IOSleep(16);
   }
   snprintf(ln, sizeof(ln),
