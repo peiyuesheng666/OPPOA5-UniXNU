@@ -51,6 +51,7 @@ volatile uint32_t pbam_usb_reboot_req = 0;
 extern "C" volatile uint32_t pbam_touch_mode;
 extern "C" void pbam_touch_bus_status(char *line, size_t capacity);
 extern "C" void pbam_touch_controller_status(char *line, size_t capacity);
+extern "C" void pbam_touch_state_status(char *line, size_t capacity);
 extern "C" volatile uint32_t pbam_touch_ev;
 extern "C" volatile uint32_t pbam_touch_coords;
 extern "C" volatile uint32_t pbam_touch_x;
@@ -567,6 +568,8 @@ static void emit_status(const char *tag) {
         pbam_touch_bus_status(line, sizeof(line));
         pbam_usb_puts(line);
         pbam_touch_controller_status(line, sizeof(line));
+        pbam_usb_puts(line);
+        pbam_touch_state_status(line, sizeof(line));
         pbam_usb_puts(line);
     }
 }

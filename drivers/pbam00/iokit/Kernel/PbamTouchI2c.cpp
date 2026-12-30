@@ -44,6 +44,10 @@ static volatile uint32_t g_pbam_touch_g65 = 1;
 static volatile uint32_t g_polls, g_irq_low, g_read_fail, g_empty;
 static volatile int g_last_read_error, g_clear_rc, g_sense_rc;
 static volatile int g_pbam_touch_started = 0;
+static volatile uint32_t g_state_samples, g_boot_status, g_touch_function, g_ts_status;
+static volatile int g_boot_status_rc = -1000, g_touch_function_rc = -1000;
+static volatile int g_ts_status_rc = -1000; // not sampled yet
+
 
 // Sample counters only: never drain the SEC FIFO from the console thread.
 extern "C" void pbam_touch_bus_status(char *line, size_t capacity) {
@@ -60,6 +64,13 @@ extern "C" void pbam_touch_controller_status(char *line, size_t capacity) {
         g_touch_status.events, g_touch_status.boots, g_touch_status.palms,
         g_touch_status.queueFull, g_touch_status.esd, g_touch_status.raw0,
         g_touch_status.raw1, g_touch_status.lastCommand, g_touch_status.lastResult);
+}
+
+extern "C" void pbam_touch_state_status(char *line, size_t capacity) {
+    snprintf(line, capacity,
+        "[TPMODE] samples=%u boot=%02x brc=%d func=%02x frc=%d state=%08x src=%d\n",
+        g_state_samples, g_boot_status, g_boot_status_rc, g_touch_function,
+        g_touch_function_rc, g_ts_status, g_ts_status_rc);
 }
 
 static vm_offset_t g_gcc_va = 0;
@@ -496,6 +507,22 @@ static int pbam_touch_xfer(uint8_t reg, uint8_t *rbuf, uint32_t rlen) {
     return pbam_gpio_i2c_xfer(SEC_ADDR, &w, 1u, rbuf, rlen);
 }
 
+// Same non-destructive status registers as sec_main_register_read on A5.
+// Poll-thread ownership avoids bus contention and does not drain the FIFO.
+static void pbam_touch_sample_state(void) {
+    uint8_t boot = 0, function = 0, status[4] = {};
+    g_boot_status_rc = pbam_touch_xfer(0x55u, &boot, 1u);
+    if (g_boot_status_rc == 0) g_boot_status = boot;
+    g_touch_function_rc = pbam_touch_xfer(0x30u, &function, 1u);
+    if (g_touch_function_rc == 0) g_touch_function = function;
+    g_ts_status_rc = pbam_touch_xfer(0xafu, status, 4u);
+    if (g_ts_status_rc == 0) {
+        g_ts_status = ((uint32_t)status[0] << 24) | ((uint32_t)status[1] << 16) |
+                      ((uint32_t)status[2] << 8) | status[3];
+    }
+    g_state_samples = g_state_samples + 1u;
+}
+
 static int pbam_touch_command(uint8_t command) {
     return pbam_gpio_i2c_xfer(SEC_ADDR, &command, 1u, nullptr, 0u);
 }
@@ -520,6 +547,8 @@ static void pbam_touch_poll_thread(void *param __unused, wait_result_t wr __unus
         g_pbam_touch_g65 = g65;
         g_polls = g_polls + 1u;
         bool dirty = false;
+        // At startup and about every five seconds, only while IRQ is idle.
+        if (g65 != 0u && (ticks % 250u) == 0u) pbam_touch_sample_state();
         if (g65 == 0u) {
             g_irq_low = g_irq_low + 1u;
             for (int pkt = 0; pkt < 8; pkt++) {
