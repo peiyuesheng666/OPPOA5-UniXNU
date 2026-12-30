@@ -34,6 +34,25 @@ public:
     enum class Result { Ok, NotReady, LocalBusy, RemoteBusy,
                         LostOwnership, Faulted, InvalidHeader };
 
+    // Heap-only scratch for an explicit diagnostic, never a kernel stack local.
+    // Two identical observations do NOT prove atomic publication or ownership.
+    struct DiscoveryScratch {
+        Snapshot before, after;
+        uint8_t tables[2][2][PbamSmem11::TableBytes];
+        uint8_t info[2][88];
+    };
+    struct Direction {
+        uint32_t state = 0, flags = 0, tail = 0, head = 0;
+    };
+    struct Discovery {
+        PbamSmem11::Channel channel{};
+        Direction tx{}, rx{};
+    };
+    enum class DiscoveryResult {
+        Ok, NotReady, CaptureFailed, InvalidAllocation, NotFound,
+        InvalidChannel, MappingFailed, Changing, InvalidInfo
+    };
+
     explicit PbamSmem11Xnu(IOSimpleLock &allLocalUsers)
         : capture_(io_), local_(&allLocalUsers) {}
     ~PbamSmem11Xnu() { destroy(); }
@@ -70,6 +89,8 @@ public:
             headerMap_->getVirtualAddress() + regions[0].physical - headerPages.physical);
         io_.lock = reinterpret_cast<volatile uint32_t *>(
             lockMap_->getVirtualAddress() + slot - lockPage.physical);
+        for (size_t i = 0; i < count; ++i) regions_[i] = regions[i];
+        regionCount_ = count;
         ready_ = true;
         return kIOReturnSuccess;
     }
@@ -97,6 +118,81 @@ public:
         }
     }
 
+    // Sole sleepable USB owner only: no concurrent capture/discovery/destroy on
+    // this instance. Mappings are temporary, RO/uncached and metadata-only.
+    // S:3 protects the two allocator captures, NOT channel table publication.
+    // No FIFO read/map, channel reset, flag/index write, notification or vote.
+    // Any failure clears output, including a formerly successful result.
+    DiscoveryResult discoverRpm(DiscoveryScratch &scratch, Discovery &output) {
+        using H = PbamSmem11;
+        using D = DiscoveryResult;
+        output = Discovery{};
+        if (!ready_) return D::NotReady;
+        if (discoveryMapFaulted_) return D::MappingFailed;
+        if (tryCapture(scratch.before) != Result::Ok) return D::CaptureFailed;
+        H::Span allocations[2]{};
+        bool present[2]{};
+        ReadMap tables[2], info;
+        static constexpr uint32_t ids[] = {13u, 266u};
+        H::View views[2]{};
+        for (size_t i = 0; i < 2u; ++i) {
+            const auto rc = H::lookup(scratch.before.view(), regions_, regionCount_,
+                                      ids[i], allocations[i]);
+            if (rc == H::Result::Missing) continue;
+            if (rc != H::Result::Ok || allocations[i].bytes < H::TableBytes)
+                return D::InvalidAllocation;
+            present[i] = true;
+        }
+        if (present[0] && present[1] &&
+            overlaps({allocations[0].physical, allocations[0].bytes},
+                     {allocations[1].physical, allocations[1].bytes}))
+            return D::InvalidAllocation;
+        for (size_t i = 0; i < 2u; ++i) {
+            if (!present[i]) continue;
+            if (!openMetadata(allocations[i], H::TableBytes, tables[i]))
+                return D::MappingFailed;
+            tables[i].copy(scratch.tables[0][i], H::TableBytes);
+            views[i] = {scratch.tables[0][i], H::TableBytes};
+        }
+        H::Channel channel{};
+        const auto found = H::findRpm(scratch.before.view(), regions_, regionCount_,
+                                      views, channel);
+        if (found == H::Result::NotFound) return D::NotFound;
+        if (found != H::Result::Ok) return D::InvalidChannel;
+        if (!openMetadata(channel.info, channel.info.bytes, info))
+            return D::MappingFailed;
+        info.copy(scratch.info[0], channel.info.bytes);
+        info.copy(scratch.info[1], channel.info.bytes);
+        for (size_t i = 0; i < 2u; ++i) {
+            if (!present[i]) continue;
+            tables[i].copy(scratch.tables[1][i], H::TableBytes);
+            if (!equal(scratch.tables[0][i], scratch.tables[1][i], H::TableBytes))
+                return D::Changing;
+            views[i] = {scratch.tables[1][i], H::TableBytes};
+        }
+        if (!equal(scratch.info[0], scratch.info[1], channel.info.bytes))
+            return D::Changing;
+        if (tryCapture(scratch.after) != Result::Ok) return D::CaptureFailed;
+        for (size_t i = 0; i < 2u; ++i) {
+            H::Span span{};
+            const auto rc = H::lookup(scratch.after.view(), regions_, regionCount_, ids[i], span);
+            if (present[i] ? rc != H::Result::Ok || !same(span, allocations[i]) :
+                             rc != H::Result::Missing) return D::Changing;
+        }
+        H::Channel after{};
+        if (H::findRpm(scratch.after.view(), regions_, regionCount_, views, after) != H::Result::Ok ||
+            after.tableItem != channel.tableItem || after.slot != channel.slot ||
+            after.cid != channel.cid || !same(after.info, channel.info) ||
+            !same(after.fifo, channel.fifo)) return D::Changing;
+        Discovery result;
+        result.channel = channel;
+        const size_t half = channel.info.bytes / 2u;
+        if (!direction(scratch.info[0], channel, result.tx) ||
+            !direction(scratch.info[0] + half, channel, result.rx)) return D::InvalidInfo;
+        output = result;
+        return D::Ok;
+    }
+
     // Owner must quiesce captures first. This only releases CPU mappings; it
     // never writes an inherited/remote lock or changes any SMD/FIFO state.
     void destroy() {
@@ -106,6 +202,68 @@ public:
         drop(headerMap_, headerDescriptor_);
     }
 private:
+    class ReadMap {
+    public:
+        ReadMap() = default;
+        ~ReadMap() { drop(mapping, descriptor); }
+        ReadMap(const ReadMap &) = delete;
+        ReadMap &operator=(const ReadMap &) = delete;
+        void copy(uint8_t *output, size_t bytes) const {
+            // Device barriers order each separated, bounded observation. They
+            // are not a substitute for the remote writer's publication ABI.
+            OSSynchronizeIO();
+            for (size_t offset = 0; offset < bytes; offset += 4u) {
+                const uint32_t word = words[offset / 4u];
+                for (unsigned b = 0; b < 4u; ++b)
+                    output[offset + b] = uint8_t(word >> (8u * b));
+            }
+            OSSynchronizeIO();
+        }
+        IOMemoryDescriptor *descriptor = nullptr;
+        IOMemoryMap *mapping = nullptr;
+        volatile const uint32_t *words = nullptr;
+    };
+    bool openMetadata(const PbamSmem11::Span &span, size_t bytes, ReadMap &out) {
+        Region page{};
+        if (span.region >= regionCount_ || !bytes || (bytes & 3u) || bytes > span.bytes ||
+            !pages(span.physical, bytes, page) || !contains(regions_[span.region], page) ||
+            !gPhysBase || !real_phys_size || real_phys_size > UINT64_MAX - gPhysBase ||
+            overlaps(page, {gPhysBase, real_phys_size}) ||
+            !makeMap(page, true, out.descriptor, out.mapping)) {
+            // No repeated mapping attempts after an unexpected mapping failure.
+            discoveryMapFaulted_ = true;
+            return false;
+        }
+        out.words = reinterpret_cast<volatile const uint32_t *>(
+            out.mapping->getVirtualAddress() + span.physical - page.physical);
+        return true;
+    }
+    static bool equal(const uint8_t *a, const uint8_t *b, size_t n) {
+        for (size_t i = 0; i < n; ++i) if (a[i] != b[i]) return false;
+        return true;
+    }
+    static bool same(const PbamSmem11::Span &a, const PbamSmem11::Span &b) {
+        return a.physical == b.physical && a.offset == b.offset &&
+               a.bytes == b.bytes && a.region == b.region;
+    }
+    static uint32_t little(const uint8_t *p) {
+        return uint32_t(p[0]) | uint32_t(p[1]) << 8u |
+               uint32_t(p[2]) << 16u | uint32_t(p[3]) << 24u;
+    }
+    static bool direction(const uint8_t *p, const PbamSmem11::Channel &channel,
+                          Direction &out) {
+        out.state = little(p);
+        for (size_t i = 0; i < 8u; ++i) {
+            const uint32_t flag = channel.wordFlags ? little(p + 4u + i * 4u) : p[4u + i];
+            if (flag > 1u) return false;
+            out.flags |= flag << i;
+        }
+        out.tail = little(p + (channel.wordFlags ? 36u : 12u));
+        out.head = little(p + (channel.wordFlags ? 40u : 16u));
+        return out.state <= 6u && out.tail < channel.fifoBytesPerDirection &&
+               out.head < channel.fifoBytesPerDirection &&
+               (!channel.wordFlags || !((out.tail | out.head) & 3u));
+    }
     static bool overlaps(const Region &a, const Region &b) {
         return a.physical < b.physical + b.bytes && b.physical < a.physical + a.bytes;
     }
@@ -142,5 +300,7 @@ private:
     IOSimpleLock *local_;
     IOMemoryDescriptor *headerDescriptor_ = nullptr, *lockDescriptor_ = nullptr;
     IOMemoryMap *headerMap_ = nullptr, *lockMap_ = nullptr;
-    bool attempted_ = false, ready_ = false;
+    Region regions_[PbamSmem11::MaxRegions]{};
+    size_t regionCount_ = 0;
+    bool attempted_ = false, ready_ = false, discoveryMapFaulted_ = false;
 };

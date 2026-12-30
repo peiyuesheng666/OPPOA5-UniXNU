@@ -47,6 +47,18 @@ be mapped/read for this diagnostic. Never log arbitrary shared-memory contents.
 The snapshots belong on resident heap storage, not the kernel thread stack;
 page-rounded mappings must stay inside verified resources and outside XNU RAM.
 
+The explicit `gpu smd` command now uses the same `PbamSmem11Xnu` object/local
+S:3 gate as `gpu smem`. Its heap scratch holds two allocator headers, two
+samples of each allocated table and two info-pair samples. It resolves the
+actual channel CID, compares metadata and allocator spans, and reports only
+validated geometry and state/flag/index metadata. It never maps/reads the FIFO,
+changes channel state or sends a notification. All temporary metadata mappings
+are RO/uncached and released on every exit. An unexpected mapping failure
+blocks further discovery mapping attempts until reboot. Busy/changing/invalid
+input clears the output; `repeatable_observation` explicitly leaves ownership
+unproven. Both commands revalidate the ADT contract before using the shared
+object. No periodic capture or automatic caller was added.
+
 ## One APPS owner and explicit handshake
 
 All APPS S:3 use shares the existing USB owner's local gate. All future RPM

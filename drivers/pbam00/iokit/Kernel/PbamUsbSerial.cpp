@@ -688,6 +688,24 @@ struct PbamSmemDeviceTree {
 // this same gate (or move ownership to one shared service), never a second lock.
 // Init and commands run only on the sole sleepable USB kernel thread. Objects
 // remain resident until reboot; faulted/inherited remote ownership is not reset.
+static PbamSmem11Xnu *shared_smem_capture(const PbamSmemResources::Config &resources,
+                                           IOReturn &result) {
+    using Capture = PbamSmem11Xnu;
+    alignas(Capture) static unsigned char storage[sizeof(Capture)];
+    static Capture *capture = nullptr;
+    static IOSimpleLock *allLocalUsers = nullptr;
+    static IOReturn mapResult = kIOReturnNotReady;
+    if (!capture) {
+        allLocalUsers = IOSimpleLockAlloc();
+        if (!allLocalUsers) { result = kIOReturnNotReady; return nullptr; }
+        capture = new (storage) Capture(*allLocalUsers);
+        mapResult = capture->create({resources.lockPhysical, resources.lockBytes, resources.locks},
+                                    resources.regions, 2u);
+    }
+    result = mapResult;
+    return capture;
+}
+
 static void emit_smem_metadata(void) {
     PbamSmemDeviceTree dt;
     PbamSmemResources::Config resources;
@@ -705,20 +723,12 @@ static void emit_smem_metadata(void) {
         return;
     }
     Snapshot *snapshot = new (allocation) Snapshot;
-    alignas(Capture) static unsigned char storage[sizeof(Capture)];
-    static Capture *capture = nullptr;
-    static IOSimpleLock *allLocalUsers = nullptr;
-    static IOReturn mapResult = kIOReturnNotReady;
+    IOReturn mapResult = kIOReturnNotReady;
+    Capture *capture = shared_smem_capture(resources, mapResult);
     if (!capture) {
-        allLocalUsers = IOSimpleLockAlloc();
-        if (!allLocalUsers) {
-            pbam_usb_puts("[SMEM] local_lock_allocation=failed capture=not_attempted transport=unverified\n");
-            snapshot->~Snapshot(); IOFree(allocation, sizeof(Snapshot));
-            return;
-        }
-        capture = new (storage) Capture(*allLocalUsers);
-        mapResult = capture->create({resources.lockPhysical, resources.lockBytes, resources.locks},
-                                    resources.regions, 2u);
+        pbam_usb_puts("[SMEM] local_lock_allocation=failed capture=not_attempted transport=unverified\n");
+        snapshot->~Snapshot(); IOFree(allocation, sizeof(Snapshot));
+        return;
     }
     char line[192];
     if (mapResult != kIOReturnSuccess) {
@@ -755,6 +765,65 @@ static void emit_smem_metadata(void) {
         }
     }
     snapshot->~Snapshot(); IOFree(allocation, sizeof(Snapshot));
+}
+
+// Explicit bounded channel metadata only. No FIFO payload, takeover or power I/O.
+static void emit_smd_metadata(void) {
+    PbamSmemDeviceTree dt;
+    PbamSmemResources::Config resources;
+    if (!PbamSmemResources::load(dt, resources)) {
+        pbam_usb_puts("[SMD] resource_contract=missing_or_mismatched ownership=unproven transport=unverified\n");
+        return;
+    }
+    using Capture = PbamSmem11Xnu;
+    using Scratch = Capture::DiscoveryScratch;
+    void *allocation = IOMallocZero(sizeof(Scratch));
+    if (!allocation) {
+        pbam_usb_puts("[SMD] scratch_allocation=failed ownership=unproven transport=unverified\n");
+        return;
+    }
+    Scratch *scratch = new (allocation) Scratch;
+    IOReturn mapResult = kIOReturnNotReady;
+    Capture *capture = shared_smem_capture(resources, mapResult);
+    char line[224];
+    if (!capture || mapResult != kIOReturnSuccess) {
+        snprintf(line, sizeof(line), "[SMD] mapping_rc=0x%08x metadata=not_attempted ownership=unproven transport=unverified\n",
+                 static_cast<unsigned>(mapResult));
+        pbam_usb_puts(line);
+    } else {
+        Capture::Discovery metadata;
+        const auto result = capture->discoverRpm(*scratch, metadata);
+        using R = Capture::DiscoveryResult;
+        const char *name = "not_ready";
+        switch (result) {
+        case R::Ok: name = "repeatable_observation"; break;
+        case R::CaptureFailed: name = "allocator_capture_failed"; break;
+        case R::InvalidAllocation: name = "invalid_allocation"; break;
+        case R::NotFound: name = "rpm_not_found"; break;
+        case R::InvalidChannel: name = "invalid_channel"; break;
+        case R::MappingFailed: name = "mapping_failed_retry_after_reboot"; break;
+        case R::Changing: name = "metadata_changing"; break;
+        case R::InvalidInfo: name = "invalid_info"; break;
+        default: break;
+        }
+        snprintf(line, sizeof(line), "[SMD] metadata=%s fifo_access=0 notify=0 ownership=unproven transport=unverified\n", name);
+        pbam_usb_puts(line);
+        if (result == R::Ok) {
+            const auto &c = metadata.channel;
+            snprintf(line, sizeof(line), "[SMD] table=%u slot=%u cid=%u info_item=%u fifo_item=%u word_flags=%u fifo_half=%u\n",
+                     c.tableItem, c.slot, c.cid, c.infoItem, c.fifoItem,
+                     c.wordFlags ? 1u : 0u, c.fifoBytesPerDirection);
+            pbam_usb_puts(line);
+            const Capture::Direction *dirs[] = {&metadata.tx, &metadata.rx};
+            for (unsigned i = 0; i < 2u; ++i) {
+                const auto &v = *dirs[i];
+                snprintf(line, sizeof(line), "[SMD] direction=%s state=%u flags=0x%x tail=%u head=%u inherited_state_not_ownership=1\n",
+                         i ? "rx" : "tx", v.state, v.flags, v.tail, v.head);
+                pbam_usb_puts(line);
+            }
+        }
+    }
+    scratch->~Scratch(); IOFree(allocation, sizeof(Scratch));
 }
 
 // Read the GCC graphics page only. GPU and SMMU register
@@ -838,6 +907,7 @@ static void handle_cmd(char *cmd) {
             "  gpu                   - read GCC graphics power/clock state only\n"
             "  gpu stage             - load pinned disk microcode and prepare CPU-owned DMA\n"
             "  gpu smem              - bounded allocator-header metadata under S:3 (no channel/FIFO access)\n"
+            "  gpu smd               - repeated RPM channel metadata samples (no FIFO/reset/notify)\n"
             "  gpu fw <op>           - begin pm4|pfp / data hex_offset hex_bytes / commit / abort / status\n"
             "  tap [x y]             - inject touch tap (default 360 760)\n"
             "  swipe [x0 y0 x1 y1]   - inject 20-step touch swipe (default 360 1500 360 600)\n"
@@ -864,8 +934,9 @@ static void handle_cmd(char *cmd) {
         if (nt == 1) emit_gpu_power();
         else if (nt == 2 && str_eq(tok[1], "stage")) stage_gpu_memory();
         else if (nt == 2 && str_eq(tok[1], "smem")) emit_smem_metadata();
+        else if (nt == 2 && str_eq(tok[1], "smd")) emit_smd_metadata();
         else if (nt >= 2 && str_eq(tok[1], "fw")) handle_gpu_firmware(tok, nt);
-        else pbam_usb_puts("[ERR] usage: gpu [stage|smem|fw <op>]\n");
+        else pbam_usb_puts("[ERR] usage: gpu [stage|smem|smd|fw <op>]\n");
     } else if (str_eq(tok[0], "tap")) {
         uint32_t x = 360u, y = 760u;
         if (nt >= 3) {

@@ -16,6 +16,8 @@ static Tree tree;
 static std::string output;
 static unsigned allocs = 0, frees = 0, ctors = 0, dtors = 0;
 static unsigned lockCalls = 0, creates = 0, captures = 0;
+static unsigned discoveries = 0;
+static unsigned discoveryResult = 0;
 static bool heapFailure = false, lockFailure = false, emptyItems = false;
 static void *activeAllocation = nullptr;
 static size_t allocationBytes = 0;
@@ -78,6 +80,23 @@ public:
                            PbamSmem11::View{nullptr, 0};
         }
     };
+    struct DiscoveryScratch { uint8_t data[26000]; };
+    struct Direction { uint32_t state = 0, flags = 0, tail = 0, head = 0; };
+    struct Discovery { PbamSmem11::Channel channel{}; Direction tx{}, rx{}; };
+    enum class DiscoveryResult {
+        Ok, NotReady, CaptureFailed, InvalidAllocation, NotFound,
+        InvalidChannel, MappingFailed, Changing, InvalidInfo
+    };
+    DiscoveryResult discoverRpm(DiscoveryScratch &, Discovery &out) {
+        ++discoveries;
+        assert(mapReturn == kIOReturnSuccess);
+        out = Discovery{};
+        out.channel.tableItem = 13; out.channel.slot = 6; out.channel.cid = 4;
+        out.channel.infoItem = 18; out.channel.fifoItem = 342;
+        out.channel.wordFlags = false; out.channel.fifoBytesPerDirection = 1024;
+        out.tx.state = 2; out.rx.state = 1;
+        return static_cast<DiscoveryResult>(discoveryResult);
+    }
     static Result next;
     explicit PbamSmem11Xnu(IOSimpleLock &lock) { assert(&lock == &sharedLock); }
     IOReturn create(const LockResource &lock, const PbamSmem11::Region *r, size_t n) {
@@ -165,7 +184,43 @@ int main(int argc, char **argv) {
     assert(argc == 2);
     fixture();
     const std::string mode = argv[1];
-    if (mode == "missing" || mode == "wrong" || mode == "lookup_error" ||
+    if (mode.rfind("smd_", 0) == 0) {
+        auto runSmd = [] {
+            output.clear(); emit_smd_metadata();
+            assert(!activeAllocation && ctors == dtors);
+            contains("ownership=unproven transport=unverified");
+        };
+        if (mode == "smd_missing") {
+            tree.erase("/pbam00-resources"); runSmd();
+            assert(!allocs && !creates && !discoveries);
+        } else if (mode == "smd_heap") {
+            heapFailure = true; runSmd(); contains("scratch_allocation=failed");
+            assert(!creates && !discoveries);
+        } else if (mode == "smd_lock") {
+            lockFailure = true; runSmd(); contains("metadata=not_attempted");
+            assert(!creates && !discoveries && frees == 1);
+        } else if (mode == "smd_map") {
+            mapReturn = kIOReturnNotReady; runSmd(); runSmd();
+            contains("metadata=not_attempted");
+            assert(creates == 1 && !discoveries && frees == 2);
+        } else if (mode == "smd_shared") {
+            success(); runSmd();
+            contains("metadata=repeatable_observation fifo_access=0 notify=0");
+            contains("table=13 slot=6 cid=4 info_item=18 fifo_item=342 word_flags=0 fifo_half=1024");
+            contains("direction=tx state=2"); contains("direction=rx state=1");
+            contains("inherited_state_not_ownership=1");
+            assert(creates == 1 && lockCalls == 1 && captures == 1 && discoveries == 1 && frees == 2);
+        } else {
+            assert(mode.rfind("smd_result_", 0) == 0);
+            runSmd(); contains("table=13");
+            discoveryResult = std::stoi(mode.substr(11));
+            assert(discoveryResult >= 1 && discoveryResult <= 8);
+            runSmd();
+            assert(output.find("table=") == std::string::npos);
+            assert(output.find("direction=") == std::string::npos);
+            assert(creates == 1 && discoveries == 2 && frees == 2);
+        }
+    } else if (mode == "missing" || mode == "wrong" || mode == "lookup_error" ||
         mode == "null_entry" || mode == "property_error" || mode == "null_property") {
         if (mode == "missing") tree.erase("/pbam00-resources");
         if (mode == "wrong") pair("/pbam00-resources/smem", "primary", 0x86300004, 0x100000);
