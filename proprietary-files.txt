@@ -18,6 +18,10 @@
 #    Keep the original user-supplied copies outside Git. The parser in
 #    PbamAdrenoFirmware.h stages the payload after its four-byte file header;
 #    it does not establish provenance, GPU DMA mappings, or execution readiness.
+#    stage_adreno_firmware.py accepts the inventoried local vendor copy (commit
+#    9aed2a85c8df971278c6189348713dc754f3d4e5) and stages seven byte-exact
+#    ordinary/ZAP files under ignored out/adreno-firmware. Its inventory hashes
+#    do not replace ZAP authentication through the original PAS13 path.
 
 # 5. Host TianoCompress binary (built from EDK2 BaseTools)
 #    Expected via PBAM_TIANO_COMPRESS or out/test-logs/*/tools/TianoCompress

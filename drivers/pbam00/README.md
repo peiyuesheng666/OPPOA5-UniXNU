@@ -36,3 +36,12 @@ g++ -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined \
 ```
 
 This checks cleanup and mapping behavior with synthetic allocations, not real XNU memory allocation or GPU execution. A separate object-only check with the restored PBAM00 XNU build flags verifies the actual kernel APIs and ARM64 code generation; it does not prove linkage or phone execution.
+
+Recognized local vendor firmware can be staged without publishing it:
+
+```bash
+python3 scripts/pbam00/stage_adreno_firmware.py \
+  --source /path/to/local/vendor/proprietary/firmware
+```
+
+The default destination is ignored `out/adreno-firmware`. All seven ordinary/ZAP files must match the pinned inventory before output is created; an existing differing output is never overwritten. Inputs remain unmodified, including ZAP metadata, segment and ELF files. Inventory hashes identify these local copies and do not authenticate them. This is a local input-preparation step only: no boot path consumes this directory yet, and original PAS13 authentication, power/clock control, owned nonsecure SMMU context setup and command execution remain required.

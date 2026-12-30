@@ -7,6 +7,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <vector>
 
 task_t kernel_task = reinterpret_cast<void *>(1);
@@ -136,7 +138,8 @@ static void checkMapping(const Memory &m, uint64_t iova, const void *expected,
         assert((leaf(m, iova + i) & 0x0000fffffffff000ULL) == pa + i);
     assert(!leaf(m, iova - 4096) && !leaf(m, iova + (*it)->bytes));
 }
-int main() {
+int main(int argc, char **argv) {
+    assert(argc == 1 || argc == 3);
     for (size_t pageMask : {size_t(4095), size_t(16383)}) {
         adrenoTestPageMask = pageMask;
         for (unsigned bits : {32u, 36u, 40u}) {
@@ -209,6 +212,30 @@ int main() {
         assert(invalid.stage(pm4, sizeof(pm4) - 1, pfp, sizeof(pfp), physicalBits) == kIOReturnBadArgument);
         hidden(invalid);
         assert(!allocations);
+    }
+    if (argc == 3) {
+        std::vector<uint8_t> inputs[2];
+        for (unsigned i = 0; i < 2; ++i) {
+            std::ifstream file(argv[i + 1], std::ios::binary);
+            assert(file.good());
+            inputs[i] = {std::istreambuf_iterator<char>(file), {}};
+            assert(!inputs[i].empty() && inputs[i].size() <= PbamAdrenoDmaBuffer::MaxBytes + 4);
+        }
+        for (size_t pageMask : {size_t(4095), size_t(16383)}) {
+            adrenoTestPageMask = pageMask; physicalBits = 36; reset();
+            {
+                Memory m;
+                assert(m.stage(inputs[0].data(), inputs[0].size(), inputs[1].data(),
+                               inputs[1].size(), physicalBits) == kIOReturnSuccess);
+                assert(m.pm4Words() == (inputs[0].size() - 4) / 4);
+                assert(m.pfpWords() == (inputs[1].size() - 4) / 4);
+                checkMapping(m, Memory::Pm4Iova, inputs[0].data() + 4, inputs[0].size() - 4, false);
+                checkMapping(m, Memory::PfpIova, inputs[1].data() + 4, inputs[1].size() - 4, false);
+                printf("PASS local input host model: page_bytes=%zu pm4_words=%u pfp_words=%u versions=0x%x/0x%x; NO real DMA/GPU execution\n",
+                       pageMask + 1, m.pm4Words(), m.pfpWords(), m.pm4Version(), m.pfpVersion());
+            }
+            assert(live.empty() && completes == 5 && releases == 5);
+        }
     }
     puts("PASS host IOKit fault injection: 4/16KiB pages, 32/36/40-bit PA bounds, independent GPU VA walks, stripped payloads, padding/guards, allocation/prepare/cache failure cleanup, hidden stale addresses, balanced lifetime; NO real DMA/GPU execution");
 }
