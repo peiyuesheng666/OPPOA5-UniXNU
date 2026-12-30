@@ -49,6 +49,22 @@ class CaptureTests(unittest.TestCase):
             self.assertEqual(self.feed('[CH0] idx=0 tch=1', i), ['HID_CONTACT'])
             self.assertEqual(self.feed('[CH1] idx=0 tch=0', i), ['DUPLICATE_CONTACT_INDEX'])
 
+    def test_bus_samples_are_not_coordinates(self):
+        def bus(polls, low=0, fail=0, empty=0, sense=0):
+            return self.feed(f'[TPBUS] id=ac7a70 boot=80 clear=0 sense={sense} polls={polls} '
+                             f'irq_low={low} gpio65=1 empty={empty} fail={fail} last_error=-2', polls)
+
+        self.assertEqual(bus(0, sense=-3), ['TPBUS_INIT_ERROR'])
+        self.assertEqual(bus(10), ['TPBUS_NO_LOW_SAMPLE'])
+        self.assertEqual(bus(10), ['TPBUS_NO_POLL'])
+        self.assertEqual(bus(20, 1, 1), ['TPBUS_READ_ERROR'])
+        self.assertEqual(bus(30, 2, 1, 1), ['TPBUS_EMPTY_SEEN'])
+        self.assertEqual(bus(40, 3, 1, 1), ['TPBUS_ACTIVITY'])
+        self.assertEqual(bus(1), ['TPBUS_BASELINE'])
+        self.assertEqual(self.feed('[TPBUS] polls=20', 2), ['TPBUS_UNPARSED'])
+        self.assertIsNone(self.capture.next_sample)
+        self.assertIsNone(self.events.coords)
+
     def test_panic_without_terminator(self):
         self.feed('[TOUCH] trace ON', 1)
         self.assertEqual(list(self.events.feed(b'boot\r\npan')), [])

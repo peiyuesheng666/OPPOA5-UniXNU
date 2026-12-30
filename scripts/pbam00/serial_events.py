@@ -13,6 +13,7 @@ class SerialEvents:
         self.indices = set()
         self.panicked = False
         self.coords = None
+        self.bus_counts = None
 
     def feed(self, data):
         parts = (self.pending + data).split(b'\n')
@@ -69,6 +70,8 @@ class SerialEvents:
     def classify(self, line):
         if PANIC.search(line):
             return 'PANIC'
+        if line.startswith('[TPBUS]'):
+            return self.bus_sample(line)
         if line.startswith('[EV]'):
             self.indices.clear()
             return 'HID_FRAME'
@@ -98,6 +101,28 @@ class SerialEvents:
             return 'DISPLAY_COUNTERS'
         if line.startswith('[IPC]'):
             return 'IPC_COUNTERS'
+
+    def bus_sample(self, line):
+        fields = dict(re.findall(r'\b(\w+)=(-?\d{1,10})\b', line))
+        try:
+            clear, sense = int(fields['clear']), int(fields['sense'])
+            counts = tuple(int(fields[k]) for k in ('polls', 'irq_low', 'fail', 'empty'))
+        except KeyError:
+            return 'TPBUS_UNPARSED'
+        previous, self.bus_counts = self.bus_counts, counts
+        if clear or sense:
+            return 'TPBUS_INIT_ERROR'
+        if previous is None or any(a < b for a, b in zip(counts, previous)):
+            return 'TPBUS_BASELINE'
+        polls, low, failures, empty = (a - b for a, b in zip(counts, previous))
+        if failures:
+            return 'TPBUS_READ_ERROR'
+        if not polls:
+            return 'TPBUS_NO_POLL'
+        if not low:
+            return 'TPBUS_NO_LOW_SAMPLE'
+        # A FIFO drain can finish with an empty packet after valid events.
+        return 'TPBUS_EMPTY_SEEN' if empty else 'TPBUS_ACTIVITY'
 
 
 class TouchCapture:
