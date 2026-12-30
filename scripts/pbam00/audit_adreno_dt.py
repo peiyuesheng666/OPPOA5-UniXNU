@@ -28,20 +28,32 @@ def audit(dtb):
     expect(gcc, 'reg', [0x1800000, 0x80000])
     expect(gcc, '#clock-cells', [1])
     provider, = get(gcc, 'phandle')
-    names = ['core_clk', 'iface_clk', 'mem_iface_clk', 'alt_mem_iface_clk',
-             'rbbmtimer_clk', 'alwayson_clk']
-    expect(gpu, 'clock-names', names, 's')
-    clocks = get(gpu, 'clocks')
-    if len(clocks) != 2 * len(names) or clocks[::2] != [provider] * len(names):
-        raise ValueError('unexpected GPU clock providers or specifier count')
+    # Qualcomm msm-clocks-8953.h IDs, not MMIO offsets or upstream clock indices.
+    clocks = {'core_clk': 0x49a51fd9, 'iface_clk': 0xd15c8a00,
+              'mem_iface_clk': 0x3edd69ad, 'alt_mem_iface_clk': 0x19922503,
+              'rbbmtimer_clk': 0x1180db06, 'alwayson_clk': 0xae18e54d}
+    expect(gpu, 'clock-names', list(clocks), 's')
+    expect(gpu, 'clocks', [cell for spec in clocks.values() for cell in (provider, spec)])
+    ldo = '/soc/ldo@185f000'
+    expect(ldo, 'compatible', ['qcom,msm8953-gfx-ldo'], 's')
+    supply, = get(ldo, 'phandle')
+    expect(gcc, 'vdd_gfx-supply', [supply])
     for rail, prop, addr in [('gx', 'vdd-supply', 0x185901c), ('cx', 'vddcx-supply', 0x185904c)]:
         node = f'/soc/qcom,gdsc@{addr:x}'
         expect(node, 'regulator-name', ['gdsc_oxili_' + rail], 's')
         expect(node, 'reg', [addr, 4])
         handle, = get(node, 'phandle')
         expect(gpu, prop, [handle])
+        if rail == 'gx':
+            expect(node, 'clock-names', ['core_root_clk'], 's')
+            expect(node, 'clocks', [provider, 0x917f76ef])
+            expect(node, 'qcom,force-enable-root-clk', [])
+            expect(node, 'parent-supply', [supply])
+        else:
+            expect(node, 'clock-names', ['core_clk'], 's')
+            expect(node, 'clocks', [provider, clocks['core_clk']])
     print('DT only: SDM450 / A506, separate GPU and SMMU ranges, GX/CX supply links')
-    for name, spec in zip(names, clocks[1::2]):
+    for name, spec in clocks.items():
         print(f'{name}: GCC specifier {spec:#x}')
 
 
