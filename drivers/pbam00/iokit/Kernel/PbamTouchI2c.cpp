@@ -5,6 +5,7 @@
 #include <kern/thread.h>
 #include <stdint.h>
 #include <stddef.h>
+#include "PbamTouchReport.h"
 
 extern "C" vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
 extern "C" int snprintf(char *str, size_t size, const char *format, ...);
@@ -23,13 +24,7 @@ extern "C" volatile uint32_t pbam_usb_stage;
 extern "C" volatile uint32_t pbam_usb_id;
 extern "C" volatile uint32_t pbam_usb_ev;
 
-struct PbamFingerSlot {
-    uint8_t active;
-    uint8_t release_pending;
-    uint16_t x;
-    uint16_t y;
-};
-static PbamFingerSlot g_fingers[10];
+static PbamTouchReport g_fingers = {};
 
 extern "C" volatile uint32_t pbam_touch_mode = 0;
 extern "C" volatile uint32_t pbam_touch_id = 0;
@@ -529,51 +524,10 @@ static void pbam_touch_poll_thread(void *param __unused, wait_result_t wr __unus
                     pbam_touch_seq = pbam_touch_seq + 1u;
                     g_pbam_touch_raw = ((uint32_t)ev[0] << 24) | ((uint32_t)ev[1] << 16) |
                                        ((uint32_t)ev[2] << 8) | (uint32_t)ev[3];
-                    if (tid < 10u) {
-                        uint16_t cx = (uint16_t)(x > 719u ? 719u : x);
-                        uint16_t cy = (uint16_t)(y > 1519u ? 1519u : y);
-                        uint16_t nx = (uint16_t)(((uint32_t)cx * 32767u) / 719u);
-                        uint16_t ny = (uint16_t)(((uint32_t)cy * 32767u) / 1519u);
-                        if (st == 3u) {
-                            g_fingers[tid].active = 0u;
-                            g_fingers[tid].release_pending = 1u;
-                            g_fingers[tid].x = nx;
-                            g_fingers[tid].y = ny;
-                        } else {
-                            g_fingers[tid].active = 1u;
-                            g_fingers[tid].release_pending = 0u;
-                            g_fingers[tid].x = nx;
-                            g_fingers[tid].y = ny;
-                        }
-                    }
+                    g_fingers.update(tid, st, x, y, pbam_touch_hid_emit);
                 }
             }
-            if (dirty) {
-                uint8_t rpt[61];
-                for (int k = 0; k < 61; k++) rpt[k] = 0u;
-                uint8_t out_slots = 0u;
-                for (uint32_t t = 0; t < 10u && out_slots < 10u; t++) {
-                    if (g_fingers[t].active || g_fingers[t].release_pending) {
-                        uint32_t off = (uint32_t)out_slots * 6u;
-                        if (g_fingers[t].active) {
-                            rpt[off] = 0x03u; /* TipSwitch=1 | TouchValid=1 */
-                        } else {
-                            rpt[off] = 0x02u; /* TipSwitch=0 | TouchValid=1 */
-                            g_fingers[t].release_pending = 0u;
-                        }
-                        rpt[off + 1u] = (uint8_t)(t & 0xffu);
-                        rpt[off + 2u] = (uint8_t)(g_fingers[t].x & 0xffu);
-                        rpt[off + 3u] = (uint8_t)((g_fingers[t].x >> 8) & 0xffu);
-                        rpt[off + 4u] = (uint8_t)(g_fingers[t].y & 0xffu);
-                        rpt[off + 5u] = (uint8_t)((g_fingers[t].y >> 8) & 0xffu);
-                        out_slots++;
-                    }
-                }
-                rpt[60] = out_slots; /* Total entries including lifting fingers */
-                if (out_slots > 0u) {
-                    pbam_touch_hid_emit(rpt);
-                }
-            }
+            g_fingers.flush(pbam_touch_hid_emit);
         }
         ticks++;
         if (dirty || (ticks % 25u) == 0u) {

@@ -3,6 +3,7 @@
 // with HIDDefaultBehavior, DigitizerCollectionDispatch, Touch Valid (0x47),
 // normalized 0..32767 Report ID 0 (61B, no ID prefix), and non-PAC IOHIDEventDriver edge-tip (0x800) hook.
 #include "OriginalHidDeviceABI.h"
+#include "PbamTouchReport.h"
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IOLib.h>
 #include <IOKit/IOLocks.h>
@@ -805,25 +806,12 @@ extern "C" void pbam_hid_inject_swipe(uint32_t x0, uint32_t y0, uint32_t x1, uin
   char ln[160];
   uint32_t r0 = pbam_hid_reports, d0 = pbam_hid_disp, e0 = pbam_hid_edge, x_err0 = pbam_hid_err;
   uint32_t b0 = pbam_ipc_bb2sb_cnt, u0 = pbam_ipc_bb_user_cnt;
-  auto norm = [](uint32_t v, uint32_t maxv) -> uint16_t {
-    if (v > maxv) v = maxv;
-    return static_cast<uint16_t>((v * 32767u) / maxv);
-  };
-  uint8_t rpt[61];
+  PbamTouchReport gesture = {};
   for (uint32_t step = 0; step <= 20u; step++) {
-    for (int k = 0; k < 61; k++) rpt[k] = 0u;
     uint32_t px = (x0 * (20u - step) + x1 * step) / 20u;
     uint32_t py = (y0 * (20u - step) + y1 * step) / 20u;
-    uint16_t nx = norm(px, 720u);
-    uint16_t ny = norm(py, 1520u);
-    rpt[0] = (step < 20u) ? 0x03u : 0x02u; /* down or lift, TouchValid=1 */
-    rpt[1] = 0u;
-    rpt[2] = static_cast<uint8_t>(nx & 0xffu);
-    rpt[3] = static_cast<uint8_t>((nx >> 8) & 0xffu);
-    rpt[4] = static_cast<uint8_t>(ny & 0xffu);
-    rpt[5] = static_cast<uint8_t>((ny >> 8) & 0xffu);
-    rpt[60] = 1u;
-    pbam_touch_hid_emit(rpt);
+    gesture.update(1, !step ? 1 : step == 20 ? 3 : 2, px, py, pbam_touch_hid_emit);
+    gesture.flush(pbam_touch_hid_emit);
     IOSleep(16);
   }
   snprintf(ln, sizeof(ln),
@@ -838,23 +826,10 @@ extern "C" void pbam_hid_inject_tap(uint32_t x, uint32_t y) {
   char ln[160];
   uint32_t r0 = pbam_hid_reports, d0 = pbam_hid_disp, e0 = pbam_hid_edge, x_err0 = pbam_hid_err;
   uint32_t b0 = pbam_ipc_bb2sb_cnt, u0 = pbam_ipc_bb_user_cnt;
-  auto norm = [](uint32_t v, uint32_t maxv) -> uint16_t {
-    if (v > maxv) v = maxv;
-    return static_cast<uint16_t>((v * 32767u) / maxv);
-  };
-  uint16_t nx = norm(x, 720u);
-  uint16_t ny = norm(y, 1520u);
-  uint8_t rpt[61];
+  PbamTouchReport gesture = {};
   for (uint32_t step = 0; step <= 4u; step++) {
-    for (int k = 0; k < 61; k++) rpt[k] = 0u;
-    rpt[0] = (step < 4u) ? 0x03u : 0x02u; /* 4 down frames + 1 lift frame */
-    rpt[1] = 0u;
-    rpt[2] = static_cast<uint8_t>(nx & 0xffu);
-    rpt[3] = static_cast<uint8_t>((nx >> 8) & 0xffu);
-    rpt[4] = static_cast<uint8_t>(ny & 0xffu);
-    rpt[5] = static_cast<uint8_t>((ny >> 8) & 0xffu);
-    rpt[60] = 1u;
-    pbam_touch_hid_emit(rpt);
+    gesture.update(1, !step ? 1 : step == 4 ? 3 : 2, x, y, pbam_touch_hid_emit);
+    gesture.flush(pbam_touch_hid_emit);
     IOSleep(16);
   }
   snprintf(ln, sizeof(ln),
