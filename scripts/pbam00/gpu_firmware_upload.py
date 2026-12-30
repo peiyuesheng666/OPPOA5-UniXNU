@@ -53,17 +53,20 @@ def load_firmware(folder):
 
 class UploadSession:
     def __init__(self, transport, raw_rx, event, *, command_timeout=3.0,
-                 session_timeout=240.0, clock=time.monotonic):
+                 session_timeout=240.0, clock=time.monotonic, cancelled=None):
         if not 0 < command_timeout <= 30 or not command_timeout <= session_timeout <= 480:
             raise ValueError('Invalid bounded upload timeouts')
         self.transport, self.raw_rx, self.event = transport, raw_rx, event
         self.command_timeout, self.clock = command_timeout, clock
+        self.cancelled = cancelled
         self.deadline = clock() + session_timeout
         self.pending = b''
         self.rx_bytes = self.commands = 0
         self.committed = []
 
     def _identity(self):
+        if self.cancelled is not None and self.cancelled():
+            raise UploadError('Upload cancelled; state retained, no retry or abort')
         if self.clock() >= self.deadline:
             raise UploadError('Upload session deadline reached; no retry')
         if not self.transport.check_identity():

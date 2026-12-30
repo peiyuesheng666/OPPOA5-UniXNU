@@ -59,12 +59,29 @@ class MonitorTests(unittest.TestCase):
         self.stop[0] = True  # Exercise setup without transmitting anything.
         with patch.object(monitor, 'find_pbam_com_port', return_value='COM29'), \
                 patch.object(monitor, 'TouchCapture') as capture:
-            for tag, native in [('v371', False), ('v372', True), ('v373', True), ('v374', True), ('v375', True)]:
+            for tag, native in [('v371', False), ('v372', True), ('v373', True), ('v374', True), ('v375', True), ('v377', True)]:
                 capture.reset_mock()
                 log = self.log.with_name(f'{tag}-usb-serial.log')
                 monitor.capture_serial('COM29', log, self.stop, v370_trace=True)
                 capture.assert_called_with(native_edge=native)
         self.k.WriteFile.assert_not_called()
+
+    def test_initial_passive_monitor_never_writes_or_consumes_dropfile(self):
+        self.cmd.write_text('gpu fw begin pm4\n')
+        def read(handle, buf, size, count, overlapped):
+            buf.value = b'boot\n'
+            count._obj.value = 5
+            self.stop[0] = True
+            return True
+        self.k.ReadFile.side_effect = read
+        result = {'bytes': 0}
+        with patch.object(monitor, 'find_pbam_com_port', return_value='COM29'):
+            monitor.watch_boot(set(), self.log, self.stop, result, trace=True, passive=True)
+        self.assertEqual(self.k.CreateFileW.call_args.args[1], monitor.GENERIC_READ)
+        self.k.WriteFile.assert_not_called()
+        self.assertTrue(self.cmd.exists())
+        self.assertEqual(self.log.read_bytes(), b'boot\n')
+        self.k.CloseHandle.assert_called_once()
 
     def test_short_write_keeps_raw_rx(self):
         self.cmd.write_text('hid\nfb\n')

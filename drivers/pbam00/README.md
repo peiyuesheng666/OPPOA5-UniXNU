@@ -244,3 +244,10 @@ connected to SMEM/SMD, shared supply voting, GFX LDO, GDSC or clocks; neither ho
 tests nor an ARM64 object check prove power delivery or GPU execution. No current
 candidate was rebuilt or flashed for this addition. The original PAS13/ZAP
 security requirements remain unchanged.
+
+The uploader can accept a cancellation callback from an attended boot runner.
+Cancellation stops before the next command or read, retains partial state and
+never sends an abort/retry. A commit whose ACK was not consumed stays unconfirmed.
+The serial watcher also supports starting in passive mode: it opens read-only,
+never transmits trace/drop-file commands, and preserves native-edge touch capture
+selection for v377 when active monitoring is explicitly used.

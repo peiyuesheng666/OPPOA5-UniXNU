@@ -174,6 +174,23 @@ class HostUploadTests(unittest.TestCase):
         with self.assertRaisesRegex(upload.UploadError, 'deadline|timeout'):
             self.session(peer, command_timeout=.01, session_timeout=.04).upload(self.files)
         self.assertLess(len(peer.sent), 10)
+    def test_cancel_before_status_sends_no_commands(self):
+        peer = Peer()
+        with self.assertRaisesRegex(upload.UploadError, 'cancelled'):
+            self.session(peer, cancelled=lambda: True).upload(self.files)
+        self.assertEqual(peer.sent, [])
+
+    def test_cancel_after_unconfirmed_commit_never_claims_success(self):
+        peer = Peer()
+        session = self.session(peer, cancelled=lambda: bool(peer.installed))
+        with self.assertRaisesRegex(upload.UploadError, 'cancelled'):
+            session.upload(self.files)
+        # Cancellation before consuming the commit ACK cannot claim a confirmed commit.
+        self.assertEqual(session.committed, [])
+        self.assertEqual(set(peer.installed), {'pm4'})
+        self.assertTrue(peer.sent[-1].startswith(b'gpu fw commit'))
+        self.assertFalse(any(b'begin pfp' in p for p in peer.sent))
+
     def test_local_files_and_changed_input_rejection(self):
         with tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR')) as folder:
             folder = Path(folder)

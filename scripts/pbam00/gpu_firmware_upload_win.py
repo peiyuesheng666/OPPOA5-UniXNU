@@ -88,7 +88,7 @@ def evidence_directory(path):
     return path
 
 
-def run(files, evidence, monitor):
+def run(files, evidence, monitor, *, session_timeout=240.0, cancelled=None):
     summary = {'serial': 'b658f72c', 'environment': 'attended XNU COM firmware install',
                'status': 'FAILED', 'readback': False, 'gpu_execution': False,
                'reboots': False, 'partition_flash': False, 'committed': []}
@@ -100,7 +100,8 @@ def run(files, evidence, monitor):
                 events.flush()
             transport = WindowsSerial(monitor)
             summary['port'] = transport.port
-            session = UploadSession(transport, raw, event)
+            session = UploadSession(transport, raw, event, session_timeout=session_timeout,
+                                    cancelled=cancelled)
             summary.update(session.upload(files))
             transport.close()
     except (UploadError, OSError, KeyboardInterrupt) as error:
