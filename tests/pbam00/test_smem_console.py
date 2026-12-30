@@ -27,6 +27,8 @@ class SmemConsoleTests(unittest.TestCase):
         cases += ['smd_missing', 'smd_heap', 'smd_lock', 'smd_map', 'smd_shared']
         cases += ['smd_result_' + str(i) for i in range(1, 9)]
         cases += ['capture_' + str(i) for i in range(1, 7)]
+        cases += ['map_stage_' + str(i) for i in range(12)]
+        cases += ['smd_stage_' + str(i) for i in range(12)]
         with tempfile.TemporaryDirectory(prefix='pbam-smem-console-',
                                          dir=os.environ.get('TMPDIR')) as tmp:
             cpp = Path(tmp)/'console.cpp'
@@ -45,7 +47,7 @@ class SmemConsoleTests(unittest.TestCase):
         self.assertIn('gpu smd', source)
         print(f'PASS {len(cases)} production SMEM console host scenarios: '
               'resource rejection, heap/lock retry, sticky mapping failure, '
-              'capture errors, balanced snapshot cleanup and no stale item output; '
+              'capture errors, all create-failure stage/geometry messages, preserved first failure, '
               'no device I/O or remote-lock arbitration')
 
 

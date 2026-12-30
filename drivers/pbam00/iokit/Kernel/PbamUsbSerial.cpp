@@ -706,6 +706,30 @@ static PbamSmem11Xnu *shared_smem_capture(const PbamSmemResources::Config &resou
     return capture;
 }
 
+// Describe the recorded create failure, not memory contents. Shared by both
+// commands; reporting never retries a failed map or acquires the remote lock.
+static void emit_smem_mapping_failure(const char *source, IOReturn result,
+                                     const PbamSmem11Xnu *capture) {
+    char line[320];
+    snprintf(line, sizeof(line),
+        "[%s] mapping_rc=0x%08x stage=%s capture=not_attempted metadata=not_attempted retry=after_reboot ownership=unproven transport=unverified\n",
+        source, static_cast<unsigned>(result),
+        capture ? capture->createStageName() : "local_lock_allocation");
+    pbam_usb_puts(line);
+    if (!capture) return;
+    const auto &d = capture->createDiagnostic();
+    snprintf(line, sizeof(line),
+        "[%s] mapping_pages header=0x%llx+0x%llx lock=0x%llx+0x%llx ram=0x%llx+0x%llx scope=geometry_only no_smem_read=1\n",
+        source,
+        static_cast<unsigned long long>(d.headerPages.physical),
+        static_cast<unsigned long long>(d.headerPages.bytes),
+        static_cast<unsigned long long>(d.lockPage.physical),
+        static_cast<unsigned long long>(d.lockPage.bytes),
+        static_cast<unsigned long long>(d.ram.physical),
+        static_cast<unsigned long long>(d.ram.bytes));
+    pbam_usb_puts(line);
+}
+
 static void emit_smem_metadata(void) {
     PbamSmemDeviceTree dt;
     PbamSmemResources::Config resources;
@@ -732,9 +756,7 @@ static void emit_smem_metadata(void) {
     }
     char line[192];
     if (mapResult != kIOReturnSuccess) {
-        snprintf(line, sizeof(line), "[SMEM] mapping_rc=0x%08x capture=not_attempted retry=after_reboot transport=unverified\n",
-                 static_cast<unsigned>(mapResult));
-        pbam_usb_puts(line);
+        emit_smem_mapping_failure("SMEM", mapResult, capture);
     } else {
         const auto result = capture->tryCapture(*snapshot);
         const char *name = "not_ready";
@@ -787,9 +809,7 @@ static void emit_smd_metadata(void) {
     Capture *capture = shared_smem_capture(resources, mapResult);
     char line[224];
     if (!capture || mapResult != kIOReturnSuccess) {
-        snprintf(line, sizeof(line), "[SMD] mapping_rc=0x%08x metadata=not_attempted ownership=unproven transport=unverified\n",
-                 static_cast<unsigned>(mapResult));
-        pbam_usb_puts(line);
+        emit_smem_mapping_failure("SMD", mapResult, capture);
     } else {
         Capture::Discovery metadata;
         const auto result = capture->discoverRpm(*scratch, metadata);

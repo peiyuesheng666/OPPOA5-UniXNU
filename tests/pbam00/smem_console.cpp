@@ -62,6 +62,12 @@ static IOSimpleLock *IOSimpleLockAlloc() {
 using IOReturn = uint32_t;
 constexpr IOReturn kIOReturnSuccess = 0, kIOReturnNotReady = 0xe00002d8;
 static IOReturn mapReturn = kIOReturnSuccess;
+static unsigned mappingStage = 0;
+static const char *mappingNames[] = {
+    "invalid_resources", "invalid_pages", "invalid_ram", "lock_ram_alias",
+    "header_ram_alias", "capture_bind", "header_descriptor", "header_map",
+    "header_geometry", "lock_descriptor", "lock_map", "lock_geometry"
+};
 static void word(uint8_t *p, uint32_t v) {
     for (unsigned i = 0; i < 4; ++i) p[i] = v >> (8 * i);
 }
@@ -98,9 +104,17 @@ public:
         return static_cast<DiscoveryResult>(discoveryResult);
     }
     static Result next;
+    struct CreateDiagnostic {
+        PbamSmem11::Region headerPages{0x86300000,0x3000},
+                          lockPage{0x1908000,0x1000}, ram{0xa0100000,0x10000000};
+    };
+    CreateDiagnostic diagnostic;
+    unsigned savedStage = 0;
+    const CreateDiagnostic &createDiagnostic() const { return diagnostic; }
+    const char *createStageName() const { return mappingNames[savedStage]; }
     explicit PbamSmem11Xnu(IOSimpleLock &lock) { assert(&lock == &sharedLock); }
     IOReturn create(const LockResource &lock, const PbamSmem11::Region *r, size_t n) {
-        ++creates;
+        ++creates; savedStage = mappingStage;
         assert(lock.physical == 0x1905000 && lock.bytes == 0x8000 && lock.locks == 8);
         assert(n == 2 && r[0].physical == 0x86300000 && r[0].bytes == 0x100000);
         assert(r[1].physical == 0x60000 && r[1].bytes == 0x8000);
@@ -184,7 +198,25 @@ int main(int argc, char **argv) {
     assert(argc == 2);
     fixture();
     const std::string mode = argv[1];
-    if (mode.rfind("smd_", 0) == 0) {
+    if (mode.rfind("map_stage_", 0) == 0 || mode.rfind("smd_stage_", 0) == 0) {
+        const bool smd = mode.rfind("smd_stage_", 0) == 0;
+        mappingStage = std::stoi(mode.substr(10));
+        assert(mappingStage < sizeof(mappingNames)/sizeof(mappingNames[0]));
+        const unsigned expectedStage = mappingStage;
+        mapReturn = 0xe00002be;
+        for (unsigned i=0;i<2;++i) {
+            output.clear();
+            if (smd) emit_smd_metadata(); else emit_smem_metadata();
+            const std::string prefix = smd ? "[SMD]" : "[SMEM]";
+            contains(prefix + " mapping_rc=0xe00002be stage=" + mappingNames[expectedStage]);
+            contains("capture=not_attempted metadata=not_attempted retry=after_reboot");
+            contains(prefix + " mapping_pages header=0x86300000+0x3000 lock=0x1908000+0x1000 ram=0xa0100000+0x10000000 scope=geometry_only no_smem_read=1\n");
+            assert(output.back()=='\n');
+            assert(creates==1 && lockCalls==1 && !captures && !discoveries);
+            assert(!activeAllocation && ctors==dtors && frees==i+1);
+            mappingStage=(mappingStage+1)%12; // Shared instance preserves first failure.
+        }
+    } else if (mode.rfind("smd_", 0) == 0) {
         auto runSmd = [] {
             output.clear(); emit_smd_metadata();
             assert(!activeAllocation && ctors == dtors);
@@ -198,6 +230,8 @@ int main(int argc, char **argv) {
             assert(!creates && !discoveries);
         } else if (mode == "smd_lock") {
             lockFailure = true; runSmd(); contains("metadata=not_attempted");
+            contains("stage=local_lock_allocation");
+            assert(output.find("mapping_pages")==std::string::npos);
             assert(!creates && !discoveries && frees == 1);
         } else if (mode == "smd_map") {
             mapReturn = kIOReturnNotReady; runSmd(); runSmd();
