@@ -180,7 +180,8 @@ audit_py.write_text(new_audit)
 W = TMP / f"{v}-candidate-audit"
 if W.exists():
     shutil.rmtree(W, ignore_errors=True)
-ap = subprocess.run(["python3", "-u", str(audit_py)], cwd=R, capture_output=True, text=True, timeout=60)
+ap = subprocess.run(["python3", "-u", str(audit_py)], cwd=R, capture_output=True, text=True,
+                    env={**os.environ, "PBAM_REPO_ROOT": str(R)}, timeout=60)
 print(f"FINAL_AUDIT_RC={ap.returncode}", flush=True)
 if ap.stdout:
     print(ap.stdout, flush=True)

@@ -1,6 +1,6 @@
 from pathlib import Path
 import sys,json,hashlib,struct,importlib.util,subprocess,os
-R=Path(__file__).resolve().parents[2]
+R=Path(os.environ.get('PBAM_REPO_ROOT', Path(__file__).resolve().parents[2])).resolve()
 E=Path(os.environ.get('PBAM_EVIDENCE_DIR', str(R/'out/test-logs/v152-irq-witness-20261228T073428Z')))
 os.chdir(R)
 W=Path(os.environ.get('PBAM_TMPDIR', '/root/pbam00-build/.tmp'))/'v330-candidate-audit';W.mkdir(parents=True,exist_ok=True)
