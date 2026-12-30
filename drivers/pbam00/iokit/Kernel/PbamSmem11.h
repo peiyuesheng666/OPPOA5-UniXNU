@@ -39,6 +39,13 @@ public:
             return Result::Unsupported;
         if (get(header.data + 192u) != 1u || get(header.data + 204u))
             return Result::Uninitialized;
+        return validateRegions(regions, count);
+    }
+
+    // Validate resource geometry before any header acquisition. This alone
+    // establishes neither a mapping nor permission to access the resources.
+    static Result validateRegions(const Region *regions, size_t count) {
+        if (!regions || !count || count > MaxRegions) return Result::Invalid;
         for (size_t i = 0; i < count; ++i) {
             const Region &r = regions[i];
             if (!r.physical || (r.physical & 3u) || !r.bytes ||

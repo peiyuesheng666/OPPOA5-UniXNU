@@ -351,3 +351,21 @@ A low offset can belong to auxiliary RPM message RAM; adding every offset to
 the primary SMEM base is invalid. Do not reconstruct a supposedly captured
 SMEM header from this text. Header/TOC capture must preserve the real auxiliary
 base fields under the remote lock and establish mapping and ownership first.
+
+
+`PbamSmem11Capture.h` composes that lock primitive with exactly 2100 protected
+32-bit reads of the 8400-byte primary allocator header. Resources are validated
+and copied at one-shot bind time. The snapshot must be allocated on resident
+heap storage before capture; it must not occupy a kernel thread stack. Every
+successful acquisition reaches an explicit release before local header
+validation. Busy, malformed-header and lost-owner results invalidate the output
+view, and loss of ownership prevents further I/O through that capture object.
+The captured header includes real `aux_base` fields; it does not reconstruct
+those fields from Recovery text. It reads no channel table or FIFO and makes no
+claim about their publication consistency or SMD/RPM channel ownership.
+
+The supplied I/O must be mapped, resident, non-sleeping and non-throwing, with
+full device/memory barriers and all local clients serialized. There is still no
+concrete MMIO adapter or driver caller. `tests/pbam00/test_smem11_capture.py`
+checks the production capture with fake I/O under ASan/UBSan; this does not prove
+a live lock acquisition, shared-memory capture, RPM vote or GPU execution.
