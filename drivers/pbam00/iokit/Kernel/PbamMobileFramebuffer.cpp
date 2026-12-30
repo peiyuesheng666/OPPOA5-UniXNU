@@ -555,7 +555,8 @@ public:
             case 3: case 7: case 14: case 15: case 18:
             case 25: case 28: case 48: case 49: /* out_sc=1 */
                 if (args->scalarOutput && args->scalarOutputCount >= 1) {
-                    args->scalarOutput[0] = 0ULL;
+                    // Nonzero compatibility PPI for the legacy dot-pitch query.
+                    args->scalarOutput[0] = selector == 28 ? 326ULL : 0ULL;
                     args->scalarOutputCount = 1;
                 } else {
                     args->scalarOutputCount = 0;
@@ -570,7 +571,11 @@ public:
                     args->scalarOutputCount = 0;
                 }
                 args->structureOutputSize = 0;
-                break;
+                return kIOReturnUnsupported;
+            case 78: case 79: /* do not advertise unimplemented legacy operations */
+                args->scalarOutputCount = 0;
+                args->structureOutputSize = 0;
+                return kIOReturnUnsupported;
             case 74: /* scIn=1, scOut=1, stOut=0x40 */
                 if (args->scalarOutput && args->scalarOutputCount >= 1) {
                     args->scalarOutput[0] = 0ULL;
