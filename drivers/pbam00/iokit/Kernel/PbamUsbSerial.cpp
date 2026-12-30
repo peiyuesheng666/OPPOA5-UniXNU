@@ -43,6 +43,11 @@ extern "C" volatile uint32_t pbam_ipc_bb2sb_cnt;
 extern "C" volatile uint32_t pbam_ipc_bb2sb_ids[8];
 extern "C" volatile uint32_t pbam_ipc_bb2sb_szs[8];
 extern "C" volatile uint32_t pbam_ipc_bb_user_cnt;
+extern "C" volatile uint32_t pbam_ipc_bb2sb_rx_dequeued;
+extern "C" volatile uint32_t pbam_ipc_bb2sb_rx_copied;
+extern "C" volatile uint32_t pbam_ipc_bb2sb_rx_error;
+extern "C" volatile uint32_t pbam_ipc_bb2sb_rx_short;
+extern "C" volatile uint32_t pbam_ipc_bb2sb_rx_last_id;
 
 extern "C" volatile uint32_t pbam_usb_stage;
 extern "C" volatile uint32_t pbam_usb_id;
@@ -583,8 +588,21 @@ static void emit_status(const char *tag) {
     }
 }
 
-static void emit_fb(void) {
+// Each atomic is an independent diagnostic snapshot, not a coherent message.
+static void emit_ipc_rx(void) {
     char ln[160];
+    snprintf(ln, sizeof(ln),
+             "[IPCRX] dequeued=%u copied=%u error=%u short=%u last_id=%u ui=unverified\n",
+             __atomic_load_n(&pbam_ipc_bb2sb_rx_dequeued, __ATOMIC_RELAXED),
+             __atomic_load_n(&pbam_ipc_bb2sb_rx_copied, __ATOMIC_RELAXED),
+             __atomic_load_n(&pbam_ipc_bb2sb_rx_error, __ATOMIC_RELAXED),
+             __atomic_load_n(&pbam_ipc_bb2sb_rx_short, __ATOMIC_RELAXED),
+             __atomic_load_n(&pbam_ipc_bb2sb_rx_last_id, __ATOMIC_RELAXED));
+    pbam_usb_puts(ln);
+}
+
+static void emit_fb(void) {
+    char ln[192];
     snprintf(ln, sizeof(ln), "[FB] swaps=%u blits=%u tx_drop=%u begins=%u reg_calls=%u\n",
              pbam_mfb_swaps, pbam_mfb_blits, __atomic_load_n(&g_tx.dropped, __ATOMIC_RELAXED),
              pbam_mfb_begins, pbam_mfb_reg_calls);
@@ -599,7 +617,7 @@ static void emit_fb(void) {
     uint32_t bc = pbam_ipc_bb2sb_cnt;
     uint32_t i0 = (bc - 1u) & 7u, i1 = (bc - 2u) & 7u, i2 = (bc - 3u) & 7u, i3 = (bc - 4u) & 7u;
     snprintf(ln, sizeof(ln),
-             "[IPC] bb=0x%llx sb=0x%llx bb2sb=%u bbu=%u last=%u/%u,%u/%u,%u/%u,%u/%u\n",
+             "[IPC] bb=0x%llx sb=0x%llx bb2sb_attempt=%u bbu_attempt=%u last=%u/%u,%u/%u,%u/%u,%u/%u\n",
              (unsigned long long)(uintptr_t)pbam_bb_task,
              (unsigned long long)(uintptr_t)pbam_sb_task,
              bc, pbam_ipc_bb_user_cnt,
@@ -608,6 +626,7 @@ static void emit_fb(void) {
              bc >= 3u ? pbam_ipc_bb2sb_ids[i2] : 0u, bc >= 3u ? pbam_ipc_bb2sb_szs[i2] : 0u,
              bc >= 4u ? pbam_ipc_bb2sb_ids[i3] : 0u, bc >= 4u ? pbam_ipc_bb2sb_szs[i3] : 0u);
     pbam_usb_puts(ln);
+    emit_ipc_rx();
     pbam_mfb_dump_calls();
 }
 

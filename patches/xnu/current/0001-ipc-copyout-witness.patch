@@ -1,0 +1,121 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -374,10 +374,12 @@
+ struct image_params;    /* Forward */
+ volatile uint32_t pbam_bb_spawns = 0;
+ volatile int pbam_bb_pid = 0;
++volatile uint32_t pbam_bb_pidversion = 0;
+ void * volatile pbam_bb_task = NULL;
+ volatile uint32_t pbam_bb_spawn_s = 0;
+ volatile uint32_t pbam_sb_spawns = 0;
+ volatile int pbam_sb_pid = 0;
++volatile uint32_t pbam_sb_pidversion = 0;
+ void * volatile pbam_sb_main_th = NULL;
+ void * volatile pbam_sb_task = NULL;
+ volatile uint32_t pbam_sb_spawn_s = 0;
+@@ -993,7 +995,9 @@
+ 				__asm__ volatile("dsb sy" ::: "memory");
+ 			}
+ 			if (strcmp(p->p_comm, "backboardd") == 0) {
+-				pbam_bb_pid = proc_pid(p);
++				__atomic_store_n(&pbam_bb_pid, proc_pid(p), __ATOMIC_RELAXED);
++				/* exec_handle_sugid published the new audit PID version first. */
++				__atomic_store_n(&pbam_bb_pidversion, (uint32_t)proc_pidversion(p), __ATOMIC_RELAXED);
+ 				pbam_bb_task = (void *)proc_task(p);
+ 				{
+ 					uint64_t pbam_now_sp;
+@@ -1003,7 +1007,9 @@
+ 				pbam_bb_spawns++;
+ 				pbam_mfb_refresh_badge();
+ 			} else if (strcmp(p->p_comm, "SpringBoard") == 0) {
+-				pbam_sb_pid = proc_pid(p);
++				__atomic_store_n(&pbam_sb_pid, proc_pid(p), __ATOMIC_RELAXED);
++				/* exec_handle_sugid published the new audit PID version first. */
++				__atomic_store_n(&pbam_sb_pidversion, (uint32_t)proc_pidversion(p), __ATOMIC_RELAXED);
+ 				pbam_sb_task = (void *)proc_task(p);
+ 				{
+ 					uint64_t pbam_now_sp;
+--- a/osfmk/ipc/mach_msg.c
++++ b/osfmk/ipc/mach_msg.c
+@@ -116,6 +116,55 @@
+ #ifndef offsetof
+ #define offsetof(type, member)  ((size_t)(&((type *)0)->member))
+ #endif /* offsetof */
++
++/* PBAM_IPC_RECEIVE_DIAGNOSTICS_BEGIN */
++#if defined(ARM64_BOARD_CONFIG_PBAM00)
++extern volatile int pbam_bb_pid;
++extern volatile int pbam_sb_pid;
++extern volatile uint32_t pbam_bb_pidversion;
++extern volatile uint32_t pbam_sb_pidversion;
++volatile uint32_t pbam_ipc_bb2sb_rx_dequeued = 0;
++volatile uint32_t pbam_ipc_bb2sb_rx_copied = 0;
++volatile uint32_t pbam_ipc_bb2sb_rx_error = 0;
++volatile uint32_t pbam_ipc_bb2sb_rx_short = 0;
++volatile uint32_t pbam_ipc_bb2sb_rx_last_id = 0;
++
++/* Audit PID+version, not a retained task pointer or PID alone. No payload read. */
++static bool
++pbam_ipc_rx_begin(audit_token_t sender, audit_token_t receiver)
++{
++	uint32_t bb = (uint32_t)__atomic_load_n(&pbam_bb_pid, __ATOMIC_RELAXED);
++	uint32_t sb = (uint32_t)__atomic_load_n(&pbam_sb_pid, __ATOMIC_RELAXED);
++	uint32_t bv = __atomic_load_n(&pbam_bb_pidversion, __ATOMIC_RELAXED);
++	uint32_t sv = __atomic_load_n(&pbam_sb_pidversion, __ATOMIC_RELAXED);
++	bool match = bb != 0 && sb != 0 && bv != 0 && sv != 0 &&
++	    sender.val[5] == bb && sender.val[7] == bv &&
++	    receiver.val[5] == sb && receiver.val[7] == sv;
++	if (match) {
++		__atomic_fetch_add(&pbam_ipc_bb2sb_rx_dequeued, 1u, __ATOMIC_RELAXED);
++	}
++	return match;
++}
++
++/* kmsg was freed: only saved scalars may be used here. Copyout is NOT UI use. */
++static void
++pbam_ipc_rx_finish(bool match, mach_msg_return_t result,
++    mach_msg_size_t expected, mach_msg_size_t copied, mach_msg_id_t id)
++{
++	if (!match) {
++		return;
++	}
++	if (result != MACH_MSG_SUCCESS) {
++		__atomic_fetch_add(&pbam_ipc_bb2sb_rx_error, 1u, __ATOMIC_RELAXED);
++	} else if (expected < sizeof(mach_msg_user_header_t) || copied < expected) {
++		__atomic_fetch_add(&pbam_ipc_bb2sb_rx_short, 1u, __ATOMIC_RELAXED);
++	} else {
++		__atomic_store_n(&pbam_ipc_bb2sb_rx_last_id, (uint32_t)id, __ATOMIC_RELAXED);
++		__atomic_fetch_add(&pbam_ipc_bb2sb_rx_copied, 1u, __ATOMIC_RELAXED);
++	}
++}
++#endif
++/* PBAM_IPC_RECEIVE_DIAGNOSTICS_END */
+ 
+ /*
+  * Forward declarations - kernel internal routines
+@@ -316,6 +365,14 @@
+ 	/* auto redeem the voucher in the message */
+ 	ipc_voucher_receive_postprocessing(kmsg, (mach_msg_option_t)option64);
+ 
++#if defined(ARM64_BOARD_CONFIG_PBAM00)
++	/* No body/header conversion yet: false is required for the trailer layout. */
++	bool pbam_rx_match = pbam_ipc_rx_begin(
++	    ipc_kmsg_get_trailer(kmsg, false)->msgh_audit,
++	    *task_get_audit_token(current_task()));
++	mach_msg_id_t pbam_rx_id = ikm_header(kmsg)->msgh_id;
++#endif
++
+ 	/* Save destination port context for the trailer before copyout */
+ 	context = ikm_header(kmsg)->msgh_remote_port->ip_context;
+ 
+@@ -356,6 +413,10 @@
+ 		    aux_rcv_addr, aux_rcv_size, trailer_size, &cpout_msg_size, &cpout_aux_size);
+ 		/* kmsg freed */
+ 	}
++
++#if defined(ARM64_BOARD_CONFIG_PBAM00)
++	pbam_ipc_rx_finish(pbam_rx_match, mr, msg_size, cpout_msg_size, pbam_rx_id);
++#endif
+ 
+ 	if (sizep) {
+ 		*sizep = cpout_msg_size;

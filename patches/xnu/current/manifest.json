@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "patches": [
+    {
+      "file": "0001-ipc-copyout-witness.patch",
+      "sha256": "2fcab46d1cc701403f2588152461cd212fef33845760f60bbb5c1fc143695e1a",
+      "files": [
+        {
+          "path": "bsd/kern/kern_exec.c",
+          "base_sha256": "bcd1080f44a847bb500ea4a8741169ad322e3c93a6414ecd85afcafa6e0dac08",
+          "current_sha256": "de4bfe7f01029bb04a253280a08dedb963787ed60ac044c3dcb31f3f639cd1e9"
+        },
+        {
+          "path": "osfmk/ipc/mach_msg.c",
+          "base_sha256": "8a1c3fe39afec14e0157533691ca4c4b324a07e96d6d53cab191b4aebba8436a",
+          "current_sha256": "d8b699965d3e89b7b6ad5dd4e4b363e62273c3046e6f2e35080fd1fbbb0c577c"
+        }
+      ]
+    }
+  ]
+}
