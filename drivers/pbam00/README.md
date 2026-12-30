@@ -21,3 +21,5 @@ Key components:
 - `iokit/Kernel/PbamAMFI.cpp` — Minimal AMFI compatibility shim
 - `pexpert/arm/pbam00_irq/*`, `pexpert/pexpert/arm64/PBAM00.h`, `config/MASTER.arm64.pbam00` — SDM450 GICv2 / timer / 8× Cortex-A53 SMP configuration
 - `bsd/kern/pbam_*.h` — Early console, HFS/Data helpers, and SDHCI probe helpers
+
+`PbamAdrenoPageTables.h` builds isolated 39-bit / 4 KiB SMMUv2 stage-1 tables for GPU bootstrap buffers. Firmware mappings are read-only; ring/result mappings may be writable; all leaves are execute-never and use MAIR index 0 = normal noncacheable. Range failures are atomic and table storage cannot be mapped as a device buffer. The supplied table memory must be pinned and physically contiguous. The owner must still verify hardware capabilities, clean caches, configure TCR/TCR2 and the nonsecure context, route streams and synchronize TLBs. No current boot path invokes this builder or enables a GPU; host synthetic walks do not establish hardware translation or rendering.
