@@ -55,6 +55,17 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(result['bytes'], self.log.stat().st_size)
         self.assertIn('USB_RX+11 OPEN: COM31 passive=True', self.log.with_suffix('.events').read_text())
 
+    def test_panel_control_keeps_native_edge(self):
+        self.stop[0] = True  # Exercise setup without transmitting anything.
+        with patch.object(monitor, 'find_pbam_com_port', return_value='COM29'), \
+                patch.object(monitor, 'TouchCapture') as capture:
+            for tag, native in [('v371', False), ('v372', True), ('v373', True)]:
+                capture.reset_mock()
+                log = self.log.with_name(f'{tag}-usb-serial.log')
+                monitor.capture_serial('COM29', log, self.stop, v370_trace=True)
+                capture.assert_called_with(native_edge=native)
+        self.k.WriteFile.assert_not_called()
+
     def test_short_write_keeps_raw_rx(self):
         self.cmd.write_text('hid\nfb\n')
 
