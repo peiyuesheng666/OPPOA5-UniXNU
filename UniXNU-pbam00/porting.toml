@@ -23,7 +23,7 @@ next_action = ["Keep board.toml and patches/xnu/series synchronized when landing
 kind = "device"
 reference = "UniXNU-pbam00/reports/evidence/v369-hardware-summary.json"
 command = "python3 scripts/pbam00/single_boot_v369_win.py out/test-logs/phone-stream-probe-candidate-*/sec-uefi-boot.img v369"
-revision = "0000000000000000000000000000000000000000"
+revision = "c3a43652e6ffe1b8e0de57688f6d450244c7eda0"
 result = "v369 booted on b658f72c (post_boot_id=833963a7-dc3e-4d38-b670-99d0c8ed09c8, elapsed=303.89s, zero panics, COM29 16967B)."
 
 [[area]]
@@ -43,7 +43,7 @@ next_action = ["Replace early UEFI 'U' + RGB splash with clean black transition 
 kind = "device"
 reference = "UniXNU-pbam00/reports/evidence/v369-hardware-summary.json"
 command = "bash scripts/package.sh --dry-run"
-revision = "0000000000000000000000000000000000000000"
+revision = "c3a43652e6ffe1b8e0de57688f6d450244c7eda0"
 result = "Verified live handoff on b658f72c in v369; protected pstore logs 1..6 byte-identical."
 
 [[area]]
@@ -63,7 +63,7 @@ next_action = ["Evaluate big/little-style cluster scheduling and thermal limits 
 kind = "device"
 reference = "UniXNU-pbam00/reports/evidence/v369-hardware-summary.json"
 command = "python3 scripts/pbam00/v369_step1_all.py"
-revision = "0000000000000000000000000000000000000000"
+revision = "c3a43652e6ffe1b8e0de57688f6d450244c7eda0"
 result = "v369 ran cleanly on 8x Cortex-A53 for 303.89s until explicit COM29 REBOOT command."
 
 [[area]]
@@ -83,7 +83,7 @@ next_action = ["Audit available DRAM ceiling reported to iOS userland and prepar
 kind = "device"
 reference = "UniXNU-pbam00/reports/evidence/v369-hardware-summary.json"
 command = "python3 scripts/pbam00/sync_audit_package.py v369"
-revision = "0000000000000000000000000000000000000000"
+revision = "c3a43652e6ffe1b8e0de57688f6d450244c7eda0"
 result = "65 resident spans verified; live v369 ran cleanly with zero panics and zero protected pstore changes."
 
 [[area]]
@@ -103,7 +103,7 @@ next_action = ["Measure persistent Data write reliability across reboots after t
 kind = "device"
 reference = "UniXNU-pbam00/reports/evidence/v369-hardware-summary.json"
 command = "python3 scripts/pbam00/v369_step1_all.py"
-revision = "0000000000000000000000000000000000000000"
+revision = "c3a43652e6ffe1b8e0de57688f6d450244c7eda0"
 result = "ALL_190_EMMC_VTABLE_SLOTS_MATCH_20D47_OK; live SpringBoard booted from eMMC in v369."
 
 [[area]]
@@ -123,7 +123,7 @@ next_action = ["In v370, return 326 for sel 28 and kIOReturnUnsupported (0xe0000
 kind = "device"
 reference = "UniXNU-pbam00/reports/evidence/v369-hardware-summary.json"
 command = "python3 scripts/pbam00/usb_cmd_win.py v369 fb"
-revision = "0000000000000000000000000000000000000000"
+revision = "c3a43652e6ffe1b8e0de57688f6d450244c7eda0"
 result = "swaps=18->19 (clock tick), [VBL] reg=0x0 en=0x0 s72=0 sent=0, [MFBCALL] captured 16 calls exposing sel 28/57/74/78/79 sequence."
 
 [[area]]
@@ -143,7 +143,7 @@ next_action = ["Assign distinct 1-based Contact Identifiers (1..10) to slots 0..
 kind = "device"
 reference = "UniXNU-pbam00/reports/evidence/v369-hardware-summary.json"
 command = "python3 scripts/pbam00/usb_cmd_win.py v369 \"swipe 360 1500 360 400\""
-revision = "0000000000000000000000000000000000000000"
+revision = "c3a43652e6ffe1b8e0de57688f6d450244c7eda0"
 result = "rpt:0->21 disp:0->21 edge:0->22 err:0x0 bb2sb:293->338 bbu:5044->5113; phantom [CH1] idx=0 id=0 noted on frame 0."
 
 [[area]]
@@ -219,14 +219,14 @@ next_action = ["Extend scripts/package.sh when introducing v370 patch increments
 kind = "host"
 reference = "patches/xnu/README.md"
 command = "bash scripts/restore_xnu_v369.sh /root/pbam00-build/.tmp/verify-restore-v369 && diff -rq --exclude=BUILD --exclude=.git --exclude=kalloc.c.orig /root/pbam00-build/.tmp/verify-restore-v369 /root/pbam00-build/ios16-board-live-v1"
-revision = "0000000000000000000000000000000000000000"
+revision = "c3a43652e6ffe1b8e0de57688f6d450244c7eda0"
 result = "ZERO_DIFF_100PCT_BYTE_IDENTICAL_PASS across 102 modified and 32 added files."
 
 [[area.evidence]]
 kind = "device"
 reference = "UniXNU-pbam00/reports/evidence/v369-hardware-summary.json"
 command = "python3 scripts/pbam00/single_boot_v369_win.py out/test-logs/phone-stream-probe-candidate-*/sec-uefi-boot.img v369"
-revision = "0000000000000000000000000000000000000000"
+revision = "c3a43652e6ffe1b8e0de57688f6d450244c7eda0"
 result = "Packaged v369 boot image (boot_sha256=12e164febb5d3c08a8facbe93708efe22a9d031f785d898dbe757c8253229b9b) booted cleanly on b658f72c."
 
 [[area]]
@@ -246,5 +246,5 @@ next_action = ["Keep COM29 interactive telemetry enabled during v370 IOMFB VSync
 kind = "device"
 reference = "UniXNU-pbam00/reports/evidence/v369-hardware-summary.json"
 command = "python3 scripts/pbam00/single_boot_v369_win.py out/test-logs/phone-stream-probe-candidate-*/sec-uefi-boot.img v369"
-revision = "0000000000000000000000000000000000000000"
+revision = "c3a43652e6ffe1b8e0de57688f6d450244c7eda0"
 result = "COM29 captured 16967 bytes, executed fb/hid/dslot/tune/swipe/tap/REBOOT cleanly, post_boot_id=833963a7-dc3e-4d38-b670-99d0c8ed09c8."
