@@ -8,6 +8,8 @@ import struct
 import subprocess
 import sys
 
+from sync_stage_hooks import synchronize_enabled_hooks
+
 R = pathlib.Path(__file__).resolve().parents[2]
 SCRIPT_DIR = pathlib.Path(__file__).resolve().parent
 TMP = pathlib.Path(os.environ.get("PBAM_TMPDIR", "/root/pbam00-build/.tmp"))
@@ -32,10 +34,6 @@ for a in arrays:
 
 offs = [int(x, 16) for x in re.search(r"S_OFFS: \[(.+)\]", log)[1].replace("'", "").split(", ")]
 counts = {re.search(r"Stub[0123PE]", a)[0]: int(re.search(r"\[(\d+)\]", a)[1]) for a in arrays}
-for phase, name, off in [(41, "StubP", offs[4]), (0, "StubE", offs[5])]:
-    pattern = r"(\{\s*" + str(phase) + r"u, 0x[0-9a-f]+u, 0x[0-9a-f]+u, )0x[0-9a-f]+u(, 0u, " + name + r", )\d+u(\s*\})"
-    s, n = re.subn(pattern, lambda m: m[1] + hex(off) + "u" + m[2] + str(counts[name]) + "u" + m[3], s)
-    assert n == 1
 
 b = (TMP / "pbam00-prelink-core-nolinkedit.macho").read_bytes()
 segs = {}
@@ -68,6 +66,17 @@ for name in ["_panic", "_panic_with_thread_kernel_state"]:
     m = re.search(r"  " + re.escape(name) + r": off=(0x[0-9a-f]+)", log)
     assert m
     assert struct.unpack_from("<I", b, int(m[1], 16))[0] == hook_insns[name]
+
+
+enabled_targets = {
+    name: int(re.search(r"  " + re.escape(name) + r": off=(0x[0-9a-f]+)", log)[1], 16)
+    for name in ["_panic", "_panic_with_thread_kernel_state"]
+}
+s, enabled_hooks = synchronize_enabled_hooks(
+    s, b, enabled_targets, {name: hook_insns[name] for name in enabled_targets},
+    {"StubP": offs[4], "StubE": offs[5]},
+    {name: counts[name] for name in ["StubP", "StubE"]},
+)
 
 dm = re.search(r"DSLOT_OFF=(0x[0-9a-f]+) DSLOT_VA=(0x[0-9a-f]+)", log)
 assert dm
@@ -109,6 +118,10 @@ def va_to_file(addr):
     assert len(candidates) == 1
     seg = candidates[0]
     return seg[2] + addr - seg[0]
+
+for hook in enabled_hooks:
+    assert va_to_file(syms[hook["symbol"]]) == int(hook["patch_offset"], 16)
+    hook["symbol_target_verified"] = True
 
 assert va_to_file(syms["_arm_vm_init"]) <= bl_off < va_to_file(syms["_arm_vm_init"]) + 0x1800
 imm = bl_insn & 0x3FFFFFF
@@ -161,6 +174,7 @@ res = {
     "dslot_off": hex(dslot_off),
     "a53_leftover": 0,
     "only_panic_exception_stubs_enabled": True,
+    "enabled_hooks": enabled_hooks,
     "console_bypass": con,
     "set_mmu_ttb_bl": {
         "offset": hex(bl_off),
