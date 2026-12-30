@@ -15,16 +15,21 @@ if not __debug__ or sys.argv[3:] != ['--attended']:
 image = (R / sys.argv[1]).resolve()
 tag = sys.argv[2]
 assert image.is_relative_to(R / 'out' / 'test-logs') and image.name == 'sec-uefi-boot.img'
-assert tag in ('v369', 'v370')
+previous = {'v369': 'v368', 'v370': 'v369', 'v371': 'v370'}[tag]
 usb_log = R / 'out' / 'live' / f'{tag}-usb-serial.log'
 assert not any(p.exists() for p in (usb_log, usb_log.with_suffix('.cmd'), usb_log.with_suffix('.events')))
 
 audit = json.loads((E / f'{tag}-final-candidate-audit.json').read_text(encoding='utf-8'))
 assert audit['passed'] and hashlib.sha256(image.read_bytes()).hexdigest() == audit['boot_sha256']
 assert audit['flags']['_pbam_compact_diag_enabled']['value'] == 1
-if tag == 'v370':
-    assert audit['boot_sha256'] == '0ba7d00a919d41be5f7cec0a9f4a6175350409fc5f8f6fc7a30cb273d7cd125c'
-    assert audit['kernel_sha256'] == '21ae44ed2c8ad3a889db3b05b228cdbf6e35c25032ee4125a30640c93220b4e2'
+traced = {
+    'v370': ('0ba7d00a919d41be5f7cec0a9f4a6175350409fc5f8f6fc7a30cb273d7cd125c',
+             '21ae44ed2c8ad3a889db3b05b228cdbf6e35c25032ee4125a30640c93220b4e2'),
+    'v371': ('2127c2bbf518206f5ec01ae69265d63ee164a9176dbd4d74d607b31ae16decdc',
+             'de83e52279f573e56bcbc0b495612245958968e7e99d7d3c2f4f98c495b3e376'),
+}
+if tag in traced:
+    assert (audit['boot_sha256'], audit['kernel_sha256']) == traced[tag]
     assert audit['resident_spans_verified'] == 65
     assert all(audit['flags'][k]['value'] == 0 for k in ('_pbam_irq_diag_enabled', '_pbam_exec_diag_enabled'))
 
@@ -95,7 +100,7 @@ usb_result = {'found_port': None, 'bytes': 0}
 
 def usb_watcher(baseline_ports, log_path):
     try:
-        usbmon.watch_boot(baseline_ports, log_path, stop_usb, usb_result, trace=tag == 'v370')
+        usbmon.watch_boot(baseline_ports, log_path, stop_usb, usb_result, trace=tag in traced)
     except Exception as ex:
         usb_result['error'] = repr(ex)
         traceback.print_exc()
@@ -105,8 +110,9 @@ try:
     summary['pre_boot_id'] = old
     before = snapshot('pstore-before')
     summary['pstore_before'] = before
-    previous = 'v369' if tag == 'v370' else 'v368'
     baseline = json.loads((E / previous / 'summary.json').read_text(encoding='utf-8'))
+    if previous in traced:
+        assert baseline['image_sha256'] == traced[previous][0] and 'error' not in baseline
     assert baseline['serial'] == SERIAL and baseline['post_boot_id'] == old
     assert before == baseline['pstore_after'] and 'dmesg-ramoops-0' in before
     # R6515: cold power loss cleared volatile records. Verify both surviving
