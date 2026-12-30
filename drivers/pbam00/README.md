@@ -45,3 +45,13 @@ python3 scripts/pbam00/stage_adreno_firmware.py \
 ```
 
 The default destination is ignored `out/adreno-firmware`. All seven ordinary/ZAP files must match the pinned inventory before output is created; an existing differing output is never overwritten. Inputs remain unmodified, including ZAP metadata, segment and ELF files. Inventory hashes identify these local copies and do not authenticate them. This is a local input-preparation step only: no boot path consumes this directory yet, and original PAS13 authentication, power/clock control, owned nonsecure SMMU context setup and command execution remain required.
+
+The USB debug console `gpu` command reads only the GCC graphics page
+`0x01859000..0x01859fff`: the two GDSCs, six clock branch registers, and graphics
+root command/configuration registers. It uses a separate mapping because the
+USB GCC mapping stops before these offsets. Raw values support power/clock
+bring-up; the command neither wakes the GPU nor reads the GPU/SMMU blocks, and
+its output does not prove execution or a working renderer. The board's live
+clock provider is `qcom,gcc-gfx-sdm450`; its voltage/frequency settings must not
+be inferred from the base MSM8953 table. This addition is awaiting inclusion
+in a future candidate and an attended XNU phone test; v375 is unchanged.

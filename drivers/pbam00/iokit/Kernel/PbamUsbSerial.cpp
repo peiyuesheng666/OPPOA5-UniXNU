@@ -602,6 +602,36 @@ static void emit_fb(void) {
     pbam_mfb_dump_calls();
 }
 
+// Read the GCC graphics page only. GPU and SMMU register
+// accesses need separately established power, clocks and ownership; this command
+// does not enable them, authenticate ZAP, or submit work.
+static void emit_gpu_power(void) {
+    // PBAM00 live DT: qcom,gcc-gfx-sdm450 at 0x01800000/0x80000.
+    // Offsets: msm-clocks-hwio-8953.h; GDSCs: msm-gdsc-8916.dtsi.
+    // The USB GCC mapping ends at +0x50000, so +0x59000 needs its own page.
+    static vm_offset_t gfx = 0;
+    if (!gfx) gfx = ml_io_map(0x01859000u, 0x1000u);
+    if (!gfx) {
+        pbam_usb_puts("[GPU-PWR] GCC graphics mapping failed; execution=unverified\n");
+        return;
+    }
+    static const struct { const char *name; uint32_t offset; } registers[] = {
+        {"gx_gdsc", 0x01cu}, {"cx_gdsc", 0x04cu},
+        {"core_cbcr", 0x020u}, {"iface_cbcr", 0x028u},
+        {"mem_iface_cbcr", 0x034u}, {"alt_mem_iface_cbcr", 0x030u},
+        {"timer_cbcr", 0x040u}, {"aon_cbcr", 0x044u},
+        {"root_cmd", 0x000u}, {"root_cfg", 0x004u},
+    };
+    pbam_usb_puts("[GPU-PWR] sdm450 gcc=0x01859000 read_only=1 execution=unverified\n");
+    char line[112];
+    for (unsigned i = 0; i < sizeof(registers) / sizeof(registers[0]); ++i) {
+        const uint32_t value = rd32(gfx, registers[i].offset);
+        snprintf(line, sizeof(line), "[GPU-PWR] %s off=0x%03x raw=0x%08x\n",
+                 registers[i].name, registers[i].offset, value);
+        pbam_usb_puts(line);
+    }
+}
+
 static void emit_dslot(void) {
     uint64_t base = pbam_dslot_buf[3] ? pbam_dslot_buf[3] : pbam_dslot_buf[0];
     if (!base) {
@@ -650,6 +680,7 @@ static void handle_cmd(char *cmd) {
             "  dslot                 - dump 9 live ramoops lines\n"
             "  hid                   - deep IOHID dev/iface/drv/elements dump\n"
             "  fb                    - report swap/blit, VBL and IPC counters only\n"
+            "  gpu                   - read GCC graphics power/clock state only\n"
             "  tap [x y]             - inject touch tap (default 360 760)\n"
             "  swipe [x0 y0 x1 y1]   - inject 20-step touch swipe (default 360 1500 360 600)\n"
             "  tune [hex]            - get/set pbam_hid_tune (0x17 default, +0x20 evlog)\n"
@@ -671,6 +702,8 @@ static void handle_cmd(char *cmd) {
         pbam_hid_debug_dump();
     } else if (str_eq(tok[0], "fb")) {
         emit_fb();
+    } else if (str_eq(tok[0], "gpu")) {
+        emit_gpu_power();
     } else if (str_eq(tok[0], "tap")) {
         uint32_t x = 360u, y = 760u;
         if (nt >= 3) {
