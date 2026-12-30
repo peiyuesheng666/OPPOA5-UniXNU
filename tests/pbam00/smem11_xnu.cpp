@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <memory>
+#include <string>
 extern "C" { unsigned long gPhysBase=0xa0100000, real_phys_size=0x10000000; }
 size_t smemTestPageMask=4095;
 namespace {
@@ -79,14 +80,30 @@ int main() {
   smemTestPageMask=mask;
   for(unsigned fail=1;fail<=14;++fail) {
    reset(fail);IOSimpleLock gate;X x(gate);
+   assert(x.createStageName()==std::string("not_attempted"));
    assert(x.create(locks,regions,2)==kIOReturnNoResources);
+   const auto expected = fail == 1 ? X::CreateStage::HeaderDescriptor :
+       fail == 2 ? X::CreateStage::HeaderMap : fail <= 7 ? X::CreateStage::HeaderGeometry :
+       fail == 8 ? X::CreateStage::LockDescriptor : fail == 9 ? X::CreateStage::LockMap :
+       X::CreateStage::LockGeometry;
+   const auto diagnostic=x.createDiagnostic();
+   assert(diagnostic.stage==expected);
+   assert(diagnostic.headerPages.physical==regions[0].physical);
+   assert(diagnostic.headerPages.bytes==(mask==4095 ? 12288u : 16384u));
+   assert(diagnostic.lockPage.physical==(0x1908000u & ~mask));
+   assert(diagnostic.lockPage.bytes==mask+1u);
+   assert(diagnostic.ram.physical==gPhysBase&&diagnostic.ram.bytes==real_phys_size);
    assert(!maps&&!descriptors&&!barriers);
    auto count=calls;assert(x.create(locks,regions,2)==kIOReturnBusy&&calls==count);
+   assert(x.createDiagnostic().stage==expected);
+   x.destroy();assert(x.createDiagnostic().stage==expected);
    ++scenarios;
   }
   {reset();IOSimpleLock gate;X x(gate);std::unique_ptr<X::Snapshot> out(new X::Snapshot);
    assert(x.tryCapture(*out)==R::NotReady&&!out->view().data);
    assert(x.create(locks,regions,2)==kIOReturnSuccess&&maps==2&&descriptors==2);
+   assert(x.createDiagnostic().stage==X::CreateStage::Ready);
+   assert(std::string(x.createStageName())=="ready");
    assert(!*lockWord&&x.tryCapture(*out)==R::Ok&&out->view().bytes==8400);
    assert(!*lockWord&&irq&&!gate.held&&barriers==4&&unlocks==1);
    // Busy local acquisition neither blocks nor exposes an old successful view.
@@ -117,9 +134,27 @@ int main() {
    if(invalid==6)gPhysBase=0x1908000;
    if(invalid==7)rs[1]=rs[0];
    assert(x.create(ls,rs,2)!=kIOReturnSuccess&&!calls&&!maps&&!descriptors);
+   const auto expected=invalid==0 ? X::CreateStage::InvalidPages :
+       invalid==1 ? X::CreateStage::InvalidResources : invalid<=4 ? X::CreateStage::InvalidRam : invalid==5 ? X::CreateStage::HeaderRamAlias :
+       invalid==6 ? X::CreateStage::LockRamAlias : X::CreateStage::InvalidResources;
+   if(x.createDiagnostic().stage!=expected)
+       fprintf(stderr,"invalid case=%u page_mask=%zu stage=%s expected=%u\n",
+               invalid,smemTestPageMask,x.createStageName(),static_cast<unsigned>(expected));
+   assert(x.createDiagnostic().stage==expected);
+   assert(!barriers);++scenarios;
+  }
+  // A RAM overlap in page padding still rejects the map before any I/O.
+  for(bool headerAlias:{false,true}) {
+   reset();IOSimpleLock gate;X x(gate);
+   gPhysBase=headerAlias ? regions[0].physical+PbamSmem11::HeaderBytes : 0x1908004;
+   real_phys_size=4;
+   assert(x.create(locks,regions,2)==kIOReturnNoResources&&!calls&&!barriers);
+   assert(x.createDiagnostic().stage==(headerAlias ? X::CreateStage::HeaderRamAlias :
+                                                   X::CreateStage::LockRamAlias));
+   assert(std::string(x.createStageName())==(headerAlias ? "header_ram_alias" : "lock_ram_alias"));
    ++scenarios;
   }
  }
  assert(!maps&&!descriptors);
- printf("PASS SMEM11 concrete XNU mapping: %u cases with 4/16KiB pages, RAM alias rejection, RO header/RW lock, allocation/map failures and cleanup, inherited lock retention, IRQ restoration and nonblocking local contention; fake IOKit, not hardware arbitration\n",scenarios);
+ printf("PASS SMEM11 concrete XNU mapping: %u cases with 4/16KiB pages, RAM alias rejection, RO header/RW lock, allocation/map stage diagnostics and cleanup, retained failure and page-padding alias rejection, inherited lock retention, IRQ restoration and nonblocking local contention; fake IOKit, not hardware arbitration\n",scenarios);
 }

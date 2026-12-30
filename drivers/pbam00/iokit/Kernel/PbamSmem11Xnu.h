@@ -34,6 +34,39 @@ public:
     enum class Result { Ok, NotReady, LocalBusy, RemoteBusy,
                         LostOwnership, Faulted, InvalidHeader };
 
+    // Mapping diagnostics only: no reads of SMEM, SFPB or mapped contents.
+    // Retained through teardown and a rejected repeat create so a sticky
+    // failure can be explained by both USB commands until reboot.
+    enum class CreateStage {
+        NotAttempted, InvalidResources, InvalidPages, InvalidRam,
+        LockRamAlias, HeaderRamAlias, CaptureBind,
+        HeaderDescriptor, HeaderMap, HeaderGeometry,
+        LockDescriptor, LockMap, LockGeometry, Ready
+    };
+    struct CreateDiagnostic {
+        CreateStage stage = CreateStage::NotAttempted;
+        Region headerPages{}, lockPage{}, ram{};
+    };
+    const CreateDiagnostic &createDiagnostic() const { return diagnostic_; }
+    const char *createStageName() const {
+        switch (diagnostic_.stage) {
+        case CreateStage::InvalidResources: return "invalid_resources";
+        case CreateStage::InvalidPages: return "invalid_pages";
+        case CreateStage::InvalidRam: return "invalid_ram";
+        case CreateStage::LockRamAlias: return "lock_ram_alias";
+        case CreateStage::HeaderRamAlias: return "header_ram_alias";
+        case CreateStage::CaptureBind: return "capture_bind";
+        case CreateStage::HeaderDescriptor: return "header_descriptor";
+        case CreateStage::HeaderMap: return "header_map";
+        case CreateStage::HeaderGeometry: return "header_geometry";
+        case CreateStage::LockDescriptor: return "lock_descriptor";
+        case CreateStage::LockMap: return "lock_map";
+        case CreateStage::LockGeometry: return "lock_geometry";
+        case CreateStage::Ready: return "ready";
+        default: return "not_attempted";
+        }
+    }
+
     // Heap-only scratch for an explicit diagnostic, never a kernel stack local.
     // Two identical observations do NOT prove atomic publication or ownership.
     struct DiscoveryScratch {
@@ -61,27 +94,39 @@ public:
 
     IOReturn create(const LockResource &lock, const Region *regions, size_t count) {
         if (attempted_) return kIOReturnBusy;
+        diagnostic_ = CreateDiagnostic{};
         uint64_t slot;
         if (PbamSmem11::validateRegions(regions, count) != PbamSmem11::Result::Ok ||
-            !PbamSfpbLock<Io>::resolve(lock, slot)) return kIOReturnBadArgument;
+            !PbamSfpbLock<Io>::resolve(lock, slot))
+            return failCreate(CreateStage::InvalidResources, kIOReturnBadArgument);
         // Check entire CPU pages, not just the requested word/header. Reject
         // unknown RAM bounds rather than create an incompatible cached alias.
-        Region lockPage{}, headerPages{};
+        Region &lockPage = diagnostic_.lockPage;
+        Region &headerPages = diagnostic_.headerPages;
         if (!pages(slot, 4u, lockPage) ||
             !pages(regions[0].physical, PbamSmem11::HeaderBytes, headerPages) ||
             !contains({lock.physical, lock.bytes}, lockPage) ||
-            !contains(regions[0], headerPages) ||
-            !gPhysBase || !real_phys_size || real_phys_size > UINT64_MAX - gPhysBase)
-            return kIOReturnBadArgument;
-        const Region ram{gPhysBase, real_phys_size};
-        if (overlaps(lockPage, ram) || overlaps(headerPages, ram))
-            return kIOReturnNoResources;
-        if (!capture_.bind(lock, regions, count)) return kIOReturnBadArgument;
+            !contains(regions[0], headerPages))
+            return failCreate(CreateStage::InvalidPages, kIOReturnBadArgument);
+        diagnostic_.ram = {gPhysBase, real_phys_size};
+        if (!gPhysBase || !real_phys_size || real_phys_size > UINT64_MAX - gPhysBase)
+            return failCreate(CreateStage::InvalidRam, kIOReturnBadArgument);
+        if (overlaps(lockPage, diagnostic_.ram))
+            return failCreate(CreateStage::LockRamAlias, kIOReturnNoResources);
+        if (overlaps(headerPages, diagnostic_.ram))
+            return failCreate(CreateStage::HeaderRamAlias, kIOReturnNoResources);
+        if (!capture_.bind(lock, regions, count))
+            return failCreate(CreateStage::CaptureBind, kIOReturnBadArgument);
         attempted_ = true;
-        if (!makeMap(headerPages, true, headerDescriptor_, headerMap_) ||
-            !makeMap(lockPage, false, lockDescriptor_, lockMap_)) {
+        const auto headerResult = makeMap(headerPages, true, headerDescriptor_, headerMap_);
+        if (headerResult != MapResult::Ok) {
             destroy();
-            return kIOReturnNoResources;
+            return failCreate(mapStage(true, headerResult), kIOReturnNoResources);
+        }
+        const auto lockResult = makeMap(lockPage, false, lockDescriptor_, lockMap_);
+        if (lockResult != MapResult::Ok) {
+            destroy();
+            return failCreate(mapStage(false, lockResult), kIOReturnNoResources);
         }
         io_.primary = regions[0].physical;
         io_.slot = slot;
@@ -92,6 +137,7 @@ public:
         for (size_t i = 0; i < count; ++i) regions_[i] = regions[i];
         regionCount_ = count;
         ready_ = true;
+        diagnostic_.stage = CreateStage::Ready;
         return kIOReturnSuccess;
     }
 
@@ -229,7 +275,7 @@ private:
             !pages(span.physical, bytes, page) || !contains(regions_[span.region], page) ||
             !gPhysBase || !real_phys_size || real_phys_size > UINT64_MAX - gPhysBase ||
             overlaps(page, {gPhysBase, real_phys_size}) ||
-            !makeMap(page, true, out.descriptor, out.mapping)) {
+            makeMap(page, true, out.descriptor, out.mapping) != MapResult::Ok) {
             // No repeated mapping attempts after an unexpected mapping failure.
             discoveryMapFaulted_ = true;
             return false;
@@ -279,22 +325,40 @@ private:
         out = {base, ((start + bytes + mask) & ~mask) - base};
         return out.bytes != 0;
     }
-    static bool makeMap(const Region &pages, bool readOnly,
-                        IOMemoryDescriptor *&descriptor, IOMemoryMap *&mapping) {
+    enum class MapResult { Ok, Descriptor, Mapping, Geometry };
+    IOReturn failCreate(CreateStage stage, IOReturn result) {
+        diagnostic_.stage = stage;
+        return result;
+    }
+    static CreateStage mapStage(bool header, MapResult result) {
+        switch (result) {
+        case MapResult::Descriptor:
+            return header ? CreateStage::HeaderDescriptor : CreateStage::LockDescriptor;
+        case MapResult::Mapping:
+            return header ? CreateStage::HeaderMap : CreateStage::LockMap;
+        default:
+            return header ? CreateStage::HeaderGeometry : CreateStage::LockGeometry;
+        }
+    }
+    static MapResult makeMap(const Region &pages, bool readOnly,
+                             IOMemoryDescriptor *&descriptor, IOMemoryMap *&mapping) {
         descriptor = IOMemoryDescriptor::withPhysicalAddress(
             pages.physical, pages.bytes, readOnly ? kIODirectionIn : kIODirectionInOut);
-        if (!descriptor) return false;
+        if (!descriptor) return MapResult::Descriptor;
         mapping = descriptor->map(kIOMapInhibitCache | (readOnly ? kIOMapReadOnly : 0));
-        if (!mapping) return false;
+        if (!mapping) return MapResult::Mapping;
         const auto address = mapping->getVirtualAddress();
-        return address && !(address & 3u) && mapping->getPhysicalAddress() == pages.physical &&
-               mapping->getLength() >= pages.bytes && pages.bytes <= UINTPTR_MAX - address;
+        if (!address || (address & 3u) || mapping->getPhysicalAddress() != pages.physical ||
+            mapping->getLength() < pages.bytes || pages.bytes > UINTPTR_MAX - address)
+            return MapResult::Geometry;
+        return MapResult::Ok;
     }
     static void drop(IOMemoryMap *&mapping, IOMemoryDescriptor *&descriptor) {
         if (mapping) mapping->release();
         if (descriptor) descriptor->release();
         mapping = nullptr; descriptor = nullptr;
     }
+    CreateDiagnostic diagnostic_;
     Io io_;
     Capture capture_;
     IOSimpleLock *local_;
