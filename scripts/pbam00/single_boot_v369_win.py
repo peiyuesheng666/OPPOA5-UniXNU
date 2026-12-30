@@ -15,7 +15,7 @@ if not __debug__ or sys.argv[3:] != ['--attended']:
 image = (R / sys.argv[1]).resolve()
 tag = sys.argv[2]
 assert image.is_relative_to(R / 'out' / 'test-logs') and image.name == 'sec-uefi-boot.img'
-previous = {'v369': 'v368', 'v370': 'v369', 'v371': 'v370', 'v372': 'v371', 'v373': 'v372'}[tag]
+previous = {'v369': 'v368', 'v370': 'v369', 'v371': 'v370', 'v372': 'v371', 'v373': 'v372', 'v374': 'v373'}[tag]
 usb_log = R / 'out' / 'live' / f'{tag}-usb-serial.log'
 assert not any(p.exists() for p in (usb_log, usb_log.with_suffix('.cmd'), usb_log.with_suffix('.events')))
 
@@ -31,6 +31,8 @@ traced = {
              'bc391353ebf937e2d40464a90a691a7e60a028a1035b75f92b96544c10c16a9e'),
     'v373': ('2826225b40c362ba6877f6b2591e634f6c9d05febe6b52859e15169832d4a088',
              'bcf885c49514a8380a5da13261d6af8d33298e98ca7433de33589fcc26c88eee'),
+    'v374': ('62c046c90c04751da32fcee17e5d17c55efc34920efbaf3916039a16943b545d',
+             '69dc0c73fb29b3277cf178adce542cb64a2e3d93222fbe0494c2a6aec2d6c962'),
 }
 if tag in traced:
     assert (audit['boot_sha256'], audit['kernel_sha256']) == traced[tag]
