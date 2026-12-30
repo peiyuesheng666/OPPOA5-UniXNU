@@ -309,3 +309,16 @@ change expresses desired policy only: it is not an ACK or applied voltage, and
 must never be used to send an implicit `swen=0`. No driver currently calls this
 helper. Host sanitizer
 coverage does not demonstrate a phone power transition or GPU execution.
+
+`PbamSmem11.h` decodes caller-owned, stable SMEM 11 header/allocation-table
+snapshots and resolves the APPS/RPM `rpm_requests` packet channel dynamically.
+It checks primary/auxiliary resource bounds, both allocation tables, exact
+channel name/edge, CID ranges, byte/word control layouts, FIFO geometry and
+allocation overlap; absent snapshots and duplicate matches fail closed.
+The channel ID, FIFO offsets and auxiliary addresses are not hardcoded.
+Other processor edges are not followed. It has no device I/O or driver caller.
+Snapshot capture still requires independently established remote-lock/barrier
+and ownership rules; a resolved address does not authorize mapping or writing,
+and Recovery channel state cannot establish XNU transport ownership.
+`tests/pbam00/test_smem11.py` runs synthetic metadata cases under ASan/UBSan;
+these are not live SMEM captures, channel handshakes, RPM votes or GPU execution.
