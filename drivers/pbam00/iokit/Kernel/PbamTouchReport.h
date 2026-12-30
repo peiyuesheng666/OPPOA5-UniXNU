@@ -19,14 +19,15 @@ struct PbamTouchReport {
     void flush(Sink emit) {
         if (!changed) return;
         uint8_t report[61] = {};
-        unsigned count = 0, tail = 10;
+        unsigned count = 0;
         for (unsigned i = 0; i < 10; ++i) {
             Contact &c = contacts[i];
-            // Compact valid entries first. Even padding must not alias a live ID.
-            unsigned slot = c.flags ? count++ : --tail;
-            uint8_t *p = report + slot * 6;
+            // IOHIDEventDriver stores touch/range history per descriptor
+            // transducer, not per reported ID. Keep each TID in one slot.
+            uint8_t *p = report + i * 6;
             p[1] = (uint8_t)(i + 1);
             if (!c.flags) continue;
+            ++count; // include a lifting contact once
             p[0] = c.flags;
             p[2] = (uint8_t)c.x;
             p[3] = (uint8_t)(c.x >> 8);
