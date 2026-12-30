@@ -25,9 +25,9 @@ class CaptureTests(unittest.TestCase):
         self.assertIsNone(poll(3))
         self.feed('[TUNE] set 0x37', 4)
         self.assertIsNone(poll(5))
-        self.feed('[PBAM00] TPD:G HID:rdy=1 drv=1 err=0', 6)
+        self.feed('[PBAM00] TPD:G ev=0 c=0 (0,0) tid=0 st=0 HID:rdy=1 drv=1 err=0', 6)
         self.assertEqual(poll(6), 'fb')
-        self.assertEqual(self.feed('[T] TPD:G tid=1 st=1', 6.5), ['I2C_SAMPLE'])
+        self.assertEqual(self.feed('[T] TPD:G ev=1 c=1 (1,10) tid=1 st=1', 6.5), ['I2C_DOWN'])
         self.assertIsNone(poll(7.1))
         self.feed('[CH0] idx=1 tch=0', 7.9)
         self.assertIsNone(poll(8))
@@ -60,3 +60,22 @@ class CaptureTests(unittest.TestCase):
         self.assertIsNone(self.capture.poll(3))
         self.assertEqual(list(self.events.feed(b')')), [])
         self.assertEqual(list(self.events.feed(b'\n')), [f'USB_RX+{offset} PANIC: panic(cpu 0)'])
+
+    def test_coordinate_counter_is_not_packet_or_contact_count(self):
+        def sample(ev, count, state, tid=1, x=719, y=1519, suffix=''):
+            return self.feed(f'[T] up=77ms TPD:G ev={ev} c={count} ({x},{y}) '
+                             f'tid={tid} st={state} {suffix}', ev)
+
+        self.assertEqual(sample(6, 2, 1), ['I2C_BASELINE'])
+        self.assertEqual(sample(7, 2, 1), ['I2C_NO_NEW_COORD'])
+        self.assertIsNone(self.capture.next_sample)
+        self.assertEqual(sample(8, 3, 1), ['I2C_DOWN'])
+        self.assertEqual(sample(9, 4, 2), ['I2C_MOVE'])
+        self.assertEqual(sample(12, 7, 3), ['I2C_SAMPLE_GAP', 'I2C_UP'])
+        self.assertEqual(sample(13, 8, 1, tid=0), ['I2C_INVALID_CONTACT'])
+        self.assertEqual(sample(14, 9, 0), ['I2C_INVALID_CONTACT'])
+        self.assertEqual(sample(15, 10, 2, y=1520), ['I2C_INVALID_CONTACT'])
+        self.assertEqual(sample(16, 11, 3, suffix='HID:rdy=1 drv=1 err=2af'),
+                         ['HID_ERROR', 'I2C_UP'])
+        self.assertEqual(sample(1, 0, 0), ['I2C_COUNTER_RESET'])
+        self.assertEqual(self.feed('[T] TPD:G ev=2', 2), ['I2C_UNPARSED'])

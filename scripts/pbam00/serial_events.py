@@ -2,6 +2,8 @@
 import re
 
 PANIC = re.compile(r'\bpanic(?:\(|:| cpu)|\bkernel panic\b', re.I)
+TOUCH = re.compile(r'\bTPD:[GQ] ev=\d+ c=(\d{1,10}) \((\d{1,4}),(\d{1,4})\) '
+                   r'tid=(\d{1,2}) st=(\d)\b')
 
 
 class SerialEvents:
@@ -10,6 +12,7 @@ class SerialEvents:
         self.offset = 0
         self.indices = set()
         self.panicked = False
+        self.coords = None
 
     def feed(self, data):
         parts = (self.pending + data).split(b'\n')
@@ -23,6 +26,9 @@ class SerialEvents:
                 self.panicked = True
             if kind:
                 yield f'USB_RX+{offset} {kind}: {line}'
+            if line.startswith(('[T]', '[PBAM00]', '[STAT]', '[HID]')):
+                for sample in self.touch_events(line):
+                    yield f'USB_RX+{offset} {sample}: {line}'
         # A reset can interrupt panic output before a newline arrives.
         if not self.panicked and self.pending:
             tail = self.pending.decode('ascii', 'replace')
@@ -32,6 +38,33 @@ class SerialEvents:
         if len(self.pending) > 8192:
             self.offset += len(self.pending) - 8192
             self.pending = self.pending[-8192:]
+
+    def touch_events(self, line):
+        # ev counts all SEC packets. c counts coordinates, not active fingers.
+        match = TOUCH.search(line)
+        if not match:
+            if line.startswith('[T]'):
+                yield 'I2C_UNPARSED'
+            return
+        count, x, y, tid, state = map(int, match.groups())
+        previous, self.coords = self.coords, count
+        if previous is None:
+            if count:
+                yield 'I2C_BASELINE'
+            return
+        if count == previous:
+            if line.startswith('[T]'):
+                yield 'I2C_NO_NEW_COORD'
+            return
+        if count < previous:
+            yield 'I2C_COUNTER_RESET'
+            return
+        if count > previous + 1:
+            yield 'I2C_SAMPLE_GAP'
+        if not 1 <= tid <= 10 or state not in (1, 2, 3) or x > 719 or y > 1519:
+            yield 'I2C_INVALID_CONTACT'
+            return
+        yield ('I2C_DOWN', 'I2C_MOVE', 'I2C_UP')[state - 1]
 
     def classify(self, line):
         if PANIC.search(line):
@@ -61,8 +94,6 @@ class SerialEvents:
                 return 'HID_READY'
         if line.startswith(('[SWIPE]', '[TAP]')):
             return 'INJECTION'
-        if line.startswith('[T]'):
-            return 'I2C_SAMPLE'
         if line.startswith(('[FB]', '[VBL]')):
             return 'DISPLAY_COUNTERS'
         if line.startswith('[IPC]'):
@@ -87,7 +118,7 @@ class TouchCapture:
             self.tuned = True
         elif kind == 'HID_READY':
             self.ready = True
-        elif kind in ('I2C_SAMPLE', 'INJECTION', 'HID_CONTACT'):
+        elif kind in ('I2C_DOWN', 'I2C_MOVE', 'I2C_UP', 'INJECTION', 'HID_CONTACT'):
             self.next_sample = now + 0.5
 
     def poll(self, now):

@@ -210,7 +210,7 @@ def capture_serial(port: str, log_path: Path, stop_flag: list[bool], send_cmd: s
                             info['panic'] = True
                         if capture:
                             capture.observe(kind, time.monotonic())
-                        if kind not in ('I2C_SAMPLE', 'HID_FRAME', 'HID_CONTACT', 'HID_READY'):
+                        if kind not in ('I2C_MOVE', 'I2C_NO_NEW_COORD', 'HID_FRAME', 'HID_CONTACT', 'HID_READY'):
                             print(event, flush=True)
                 else:
                     time.sleep(0.03)
