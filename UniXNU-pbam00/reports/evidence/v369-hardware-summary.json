@@ -16,14 +16,21 @@
   "clean_reboot_via_wdt": true,
   "has_panic": false,
   "usb_serial_port": "COM29",
-  "usb_serial_bytes": 16967,
+  "usb_serial_bytes": 16777,
+  "audit_correction": {
+    "source": "v369/summary.json and original v369-usb-serial.log (unchanged)",
+    "previous_usb_serial_bytes_including_host_markers": 16967,
+    "host_command_marker_bytes": 190,
+    "last_serial_uptime_ms": 279947,
+    "elapsed_scope": "Initial reboot request to fresh Recovery, not verified XNU uptime. Explicit REBOOT; ~600s configured window not exercised in full.",
+    "pstore": "Only slot 0 before and after. protected_logs_equal was empty. Slots 1..6 matched between v357-after and v358-before host archives only.",
+    "input": "TPD ev remained 0. Injected gestures and concurrent IPC increases do not demonstrate physical touch or visible response."
+  },
   "milestones_verified_on_device": [
     "iOS 16.3 (20D47) SpringBoard / Lock Screen reached",
     "8/8 Cortex-A53 SMP cores online",
-    "~10 minute APSS watchdog window",
     "R/W USB CDC-ACM interactive debug console (COM29, VID_0525&PID_A4A7)",
-    "I2C touch (i2c@78b7000 sec-s6d7at0@48) -> IOHIDDevice -> IOHIDEventDriver -> backboardd -> SpringBoard IPC proven live",
-    "Protected pstore logs 1..6 byte-identical across run"
+    "Injected swipe and tap produced HID dispatch logs; bb2sb counters increased"
   ],
   "open_issues_for_v370": [
     "IOMobileFramebuffer sel 28 (dot-pitch) returns 0 -> IOMobileFramebufferLegacy returns kIOReturnNotReady (fix: return 326 PPI)",

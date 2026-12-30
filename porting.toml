@@ -4,7 +4,7 @@ schema_version = 1
 name = "pbam00"
 soc = "SDM450"
 os_profile = "ios-16.3-20D47"
-summary = "OPPO A5 (PBAM00 / SDM450) running official iOS 16.3 (20D47) SpringBoard Lock Screen on 8x Cortex-A53 with ~10 min APSS watchdog, R/W USB CDC-ACM debug console (COM29), and live I2C touch -> IOHID -> backboardd -> SpringBoard IPC (v369). Lock Screen swipe visual response/VSync, physical buttons, splash cleanup, Adreno 506 3D/Metal, Wi-Fi, and Audio remain open."
+summary = "OPPO A5 (PBAM00 / SDM450) v369 reached iOS 16.3 (20D47) SpringBoard Lock Screen with 8 cores and USB CDC-ACM. Injected input and IPC counters were observed; physical gestures, visible response, VSync and full watchdog-window stability remain unverified. v370 passed offline audit only."
 
 [[area]]
 id = "configuration"
@@ -24,7 +24,7 @@ kind = "device"
 reference = "UniXNU-pbam00/reports/evidence/v369-hardware-summary.json"
 command = "python3 scripts/pbam00/single_boot_v369_win.py out/test-logs/phone-stream-probe-candidate-*/sec-uefi-boot.img v369"
 revision = "c3a43652e6ffe1b8e0de57688f6d450244c7eda0"
-result = "v369 booted on b658f72c (post_boot_id=833963a7-dc3e-4d38-b670-99d0c8ed09c8, elapsed=303.89s, zero panics, COM29 16967B)."
+result = "v369 booted on b658f72c (post_boot_id=833963a7-dc3e-4d38-b670-99d0c8ed09c8, elapsed=303.89s to Recovery, no panic observed, COM29 RX 16777B)."
 
 [[area]]
 id = "firmware"
@@ -44,7 +44,7 @@ kind = "device"
 reference = "UniXNU-pbam00/reports/evidence/v369-hardware-summary.json"
 command = "bash scripts/package.sh --dry-run"
 revision = "c3a43652e6ffe1b8e0de57688f6d450244c7eda0"
-result = "Verified live handoff on b658f72c in v369; protected pstore logs 1..6 byte-identical."
+result = "Verified live handoff on b658f72c in v369. Only slot 0 was present before and after. Slots 1..6 match between v357-after and v358-before host archives."
 
 [[area]]
 id = "cpu"
@@ -54,7 +54,7 @@ paths = ["drivers/pbam00/pexpert/**", "drivers/pbam00/config/MASTER.arm64.pbam00
 inputs = ["SDM450 8x Cortex-A53 (Cluster 0 cpu0..3, Cluster 1 cpu4..7), GICv2 (0x0b000000/0x0b002000), ARM generic timer"]
 configuration = ["4 KiB pages, SMP max 8 cores, Cortex-A53 erratum 843419 ADRP veneer patching (leftover=0)"]
 procedure = ["Apply patches/xnu/0001-pbam00-xnu-8792-v369.patch and run scripts/pbam00/patch_a53_843419.py during prelink"]
-findings = ["All 8 Cortex-A53 cores (cpu0..cpu7) are online and stable under ~10 minute APSS watchdog window.", "Cortex-A53 erratum 843419 requires ADRP@0xff8/0xffc veneer patching across __TEXT_EXEC and __PLK_TEXT_EXEC."]
+findings = ["All 8 Cortex-A53 cores (cpu0..cpu7) online; ~600s APSS window configured, full duration not demonstrated by v369.", "Cortex-A53 erratum 843419 requires ADRP@0xff8/0xffc veneer patching across __TEXT_EXEC and __PLK_TEXT_EXEC."]
 completion = ["8/8 cores online with zero panics and working timer/IPI delivery on b658f72c."]
 limits = ["Frequency scaling (DVFS/CPR) and deep idle power states are not yet tuned."]
 next_action = ["Evaluate big/little-style cluster scheduling and thermal limits after Lock Screen unlock is verified."]
@@ -64,7 +64,7 @@ kind = "device"
 reference = "UniXNU-pbam00/reports/evidence/v369-hardware-summary.json"
 command = "python3 scripts/pbam00/v369_step1_all.py"
 revision = "c3a43652e6ffe1b8e0de57688f6d450244c7eda0"
-result = "v369 ran cleanly on 8x Cortex-A53 for 303.89s until explicit COM29 REBOOT command."
+result = "v369: explicit COM29 REBOOT, last serial uptime 279947ms, fresh Recovery detected 303.89s after initial reboot request."
 
 [[area]]
 id = "memory"
@@ -84,7 +84,7 @@ kind = "device"
 reference = "UniXNU-pbam00/reports/evidence/v369-hardware-summary.json"
 command = "python3 scripts/pbam00/sync_audit_package.py v369"
 revision = "c3a43652e6ffe1b8e0de57688f6d450244c7eda0"
-result = "65 resident spans verified; live v369 ran cleanly with zero panics and zero protected pstore changes."
+result = "65 resident spans verified; no panic observed in v369. No protected slots present for live comparison."
 
 [[area]]
 id = "storage"
@@ -113,11 +113,11 @@ components = ["GopFramebuffer"]
 paths = ["drivers/pbam00/iokit/Kernel/PbamMobileFramebuffer.cpp"]
 inputs = ["MDSS/GOP 720x1520 framebuffer handoff and iOS 16.3 QuartzCore / IOMobileFramebufferLegacy ABI"]
 configuration = ["PbamMobileFramebuffer publishes IOMFBDisplayRefresh dictionary and logs [MFBCALL] selectors + [VBL] state"]
-procedure = ["Inspect [FB], [VBL], and [MFBCALL] over COM29 using scripts/pbam00/usb_cmd_win.py v369 fb"]
+procedure = ["Use counter-only fb on the audited v370 candidate; do not issue fb on v369 (pixel readback)."]
 findings = ["iOS 16.3 Lock Screen renders and ticks the clock (swaps=18->19, blits=16->17).", "v369 [MFBCALL] + stock.arm64 disassembly found two concrete bugs blocking QuartzCore VSync setup: (1) sel 28 (dot-pitch) returns 0 causing IOMobileFramebufferLegacy to return kIOReturnNotReady instead of 326 PPI; (2) sel 78/79/57 return kIOReturnSuccess with zeroed buffers instead of kIOReturnUnsupported (0xe00002c7; sel 57 should set *mode=6 then return 0xe00002c7)."]
 completion = ["QuartzCore registers notification port and calls sel 72, driving smooth VSync updates and Lock Screen swipe response."]
-limits = ["In v369, [VBL] reg=0x0 en=0x0 s72=0 sent=0 and mid/bot pixel hashes stay static during touch swipes."]
-next_action = ["In v370, return 326 for sel 28 and kIOReturnUnsupported (0xe00002c7) for sel 78/79/57 in PbamMobileFramebuffer.cpp, then re-test VBL and swipe visual response over COM29."]
+limits = ["v369: [VBL] reg=0x0 en=0x0 s72=0 sent=0. Swap counts alone cannot demonstrate a gesture response."]
+next_action = ["v370 implements sel 28=326 and Unsupported for 78/79/57 (57 also writes mode 6). Check registration, VBL delivery, swaps and user-observed response on hardware."]
 
 [[area.evidence]]
 kind = "device"
@@ -133,11 +133,11 @@ components = []
 paths = ["drivers/pbam00/iokit/Kernel/PbamTouchHidDevice.cpp", "drivers/pbam00/iokit/Kernel/PbamTouchI2c.cpp", "drivers/pbam00/iokit/Kernel/PbamTouchHidBindings.s", "drivers/pbam00/iokit/Kernel/OriginalHidDeviceABI.h"]
 inputs = ["BLSP1 QUP3 I2C controller (i2c@78b7000), sec-s6d7at0@48 touchscreen, iOS 16.3 IOHIDFamily + IOHIDEventDriver + IOHIDEventDriverSafeBoot"]
 configuration = ["207-slot PbamTouchHidDevice vtable verified against 20D47; iPhone X ADT (dts/pbam_iphonex.adt) with home-button-type=2"]
-procedure = ["Send 'hid', 'swipe 360 1500 360 400', and 'tap 360 760' over COM29"]
-findings = ["[HIDPROP] confirms drv and iface both report bi=1 di=1 pup=0xd pu=0x4 ri=8000 uuid=nil (matching backboardd requirements).", "Live v369 proved end-to-end IPC: swipe (21 reports) pushed bb2sb 293->338 (+45 messages); tap (5 reports) pushed bb2sb 350->361 (+11 messages, last=1073741824/576).", "Frame 0 emits a phantom second child [CH1] idx=0 id=0 tch=0 rng=0 because unused slots 1..9 share Contact Identifier 0 with slot 0 and Contact Count (0x09, 0x54) lands inside dig[0].ch[5]."]
+procedure = ["Record physical taps and upward swipes first. Compare I2C coordinates, HID children and visible response. Keep optional injected controls separate."]
+findings = ["v369 injected swipe: 21 reports, bb2sb 293->338; injected tap: 5 reports, bb2sb 350->361. TPD ev stayed 0. IPC deltas do not establish UI response.", "Frame 0 showed a second child [CH1] idx=0 id=0 tch=0 rng=0 sharing index 0 with CH0. Cause not confirmed."]
 completion = ["Single/multi-touch swipes and taps unlock Lock Screen and physical buttons (vol+/vol-/power) emit expected HID events."]
-limits = ["Visual swipe response is currently blocked (likely by IOMFB VSync bugs in display area). Physical buttons are not yet wired."]
-next_action = ["Assign distinct 1-based Contact Identifiers (1..10) to slots 0..9, relocate Contact Count (0x09, 0x54) to top level of Digitizer collection, and test physical buttons after v370 IOMFB fix."]
+limits = ["Physical gesture response unverified. Physical buttons are not yet wired."]
+next_action = ["v370 shares a 61-byte report with IDs 1..10 and a trailing Contact Count. Verify actual IOHID count ownership, down/move/lift transitions, indices and coordinates on hardware."]
 
 [[area.evidence]]
 kind = "device"
@@ -196,7 +196,7 @@ paths = ["drivers/pbam00/pexpert/**"]
 inputs = ["PM8953 / PMI8950 PMIC, APSS watchdog, battery fuel gauge, thermal sensors"]
 configuration = ["APSS WDT0 provides ~10 minute safety window and clean COM29 REBOOT trigger"]
 procedure = ["Monitor uptime and clean WDT0 reset across runs via COM29"]
-findings = ["APSS WDT0 reset returns b658f72c reliably into Recovery with all protected pstore slots intact."]
+findings = ["v369 returned to Recovery after explicit REBOOT; this does not verify unattended timeout or preservation of absent slots."]
 completion = ["Battery/thermal telemetry and safe sleep/wake transitions work on device."]
 limits = ["Only watchdog window and clean reset are used today; no battery, charging, or sleep driver exists."]
 next_action = ["Wire PM8953 power/volume button input first, then evaluate battery gauge readout."]
@@ -235,16 +235,16 @@ status = "device-verified"
 components = []
 paths = ["drivers/pbam00/iokit/Kernel/PbamUsbSerial.cpp", "scripts/pbam00/usb_serial_monitor_win.py", "scripts/pbam00/usb_cmd_win.py", "UniXNU-pbam00/reports/evidence/v369-hardware-summary.json"]
 inputs = ["DWC3 (ssusb@7000000) + QUSB (qusb@79000) USB CDC-ACM (VID_0525&PID_A4A7, COM29), pstore ramoops slots 0..6"]
-configuration = ["Interactive commands: s, dslot, hid, fb, tune, swipe, tap, REBOOT; protected pstore slots 1..6 archived and verified per run"]
-procedure = ["Monitor COM29 via scripts/pbam00/usb_serial_monitor_win.py and send live commands via scripts/pbam00/usb_cmd_win.py"]
-findings = ["v369 captured 16967 bytes over COM29 including [FB], [VBL], [IPC], [MFBCALL], [HIDDBG], [HIDPROP], [EV]/[CH0..1], and clean REBOOT via APSS WDT0."]
-completion = ["Interactive COM29 console enumerates on Windows, executes live inspection/injection commands, and returns device to Recovery with protected pstore intact."]
+configuration = ["Identify the live b658f72c USB instance, not a fixed COM number. Check historical archives separately from live pstore inventories."]
+procedure = ["Use the attended boot runner with a single USB watcher. Reconnect in receive-only mode."]
+findings = ["v369: 16777 COM29 RX bytes + 190 bytes of host command markers = 16967 log bytes."]
+completion = ["Verify live console, Recovery return and protection of all present slots. List absent slots explicitly."]
 limits = ["USB CDC-ACM requires host COM port driver enumeration (~60s into boot)."]
-next_action = ["Keep COM29 interactive telemetry enabled during v370 IOMFB VSync and touch verification."]
+next_action = ["Keep USB telemetry enabled during v370 IOMFB VSync and touch verification."]
 
 [[area.evidence]]
 kind = "device"
 reference = "UniXNU-pbam00/reports/evidence/v369-hardware-summary.json"
 command = "python3 scripts/pbam00/single_boot_v369_win.py out/test-logs/phone-stream-probe-candidate-*/sec-uefi-boot.img v369"
 revision = "c3a43652e6ffe1b8e0de57688f6d450244c7eda0"
-result = "COM29 captured 16967 bytes, executed fb/hid/dslot/tune/swipe/tap/REBOOT cleanly, post_boot_id=833963a7-dc3e-4d38-b670-99d0c8ed09c8."
+result = "COM29 RX 16777 bytes; ReadFile ended with 995 after REBOOT, post_boot_id=833963a7-dc3e-4d38-b670-99d0c8ed09c8."
