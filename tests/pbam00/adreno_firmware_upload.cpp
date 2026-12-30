@@ -172,4 +172,5 @@ int main(int argc,char **argv){
     }
     puts(local?"PASS production firmware upload+console: both local pinned inputs, chunk failures, VFS faults/retries, separate loader consumption; NO phone I/O/readback/GPU":"PASS production firmware upload+console: protocol and pin rejections only; local input success cases not run");
     assert(live.empty());
+    return 0;
 }

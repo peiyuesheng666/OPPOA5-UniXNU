@@ -170,3 +170,45 @@ Its boot SHA256 is
 No firmware has been installed on the phone through this protocol. Host mocks
 and offline candidate checks do not prove USB transfer, real filesystem writes,
 persistence, DMA allocation or GPU execution on the phone.
+
+
+### Host uploader for one attended COM session
+
+`scripts/pbam00/gpu_firmware_upload_win.py` uses the existing live PnP instance
+check for `b658f72c` and one exclusive Win32 COM handle. It validates both local
+ordinary inputs before opening the port, preserves raw RX, and sends one
+32-byte chunk at a time. Each ACK must match its operation, errno, active state,
+received byte count and expected file size before the next command. A stale ACK,
+panic, incomplete/oversized line, timeout, short write or identity change stops
+the session. It neither reconnects/retransmits nor aborts an existing transfer.
+Another serial owner makes exclusive open fail; it is never killed by this tool.
+
+For a currently attended v377 session after the normal identity/candidate/pstore
+gates, run silently with native Windows Python for device I/O:
+
+```text
+python scripts/pbam00/gpu_firmware_upload_win.py --attended
+```
+
+Inputs default to ignored `out/adreno-firmware`. A new directory under ignored
+`out/test-logs/gpu-com-upload-*` receives `rx.raw.log`, payload-free TX/ACK events
+and a summary. If a later step fails, the summary lists any earlier acknowledged
+file commits. The tool sends only `gpu fw status/begin/data/commit`; it does not
+flash, reboot, issue `gpu stage`, read installed files back, or access GPU/SMMU
+registers. A successful summary proves write/close ACKs, not power-loss durability
+or GPU execution. It is not compatible with the frozen v376 console protocol.
+Do not place the firmware command stream in the monitor's batch `.cmd` mailbox.
+
+```bash
+PYTHONPATH=. python3 tests/pbam00/test_gpu_firmware_host_upload.py
+PBAM_ADRENO_LOCAL_FIRMWARE="$PWD/out/adreno-firmware" \
+  python3 tests/pbam00/test_gpu_firmware_host_upload.py
+```
+
+The local-input test connects the Python sender to the actual C++ console
+handler and firmware installer with host VFS mocks, under ASan/UBSan. It
+transfers both pinned files across 1,123 acknowledged commands and asserts zero
+installer file reads. Fault injection covers ACK/state mismatch, active/stale
+transfers, fragmented output, short writes, panic, disconnect and deadlines;
+Win32 mocks check exclusive open, identity changes and setup cleanup. These
+remain host tests; physical USB timing and phone filesystem writes are pending.
