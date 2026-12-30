@@ -10,6 +10,7 @@
 #include "PbamSerialTx.h"
 #include "PbamAdrenoDma.h"
 #include "PbamAdrenoFirmwareFile.h"
+#include "PbamAdrenoFirmwareUpload.h"
 
 // Same placement-new declaration used by XNU libkern safe_allocation.h.
 void *operator new(size_t, void *) noexcept;
@@ -638,6 +639,35 @@ static void stage_gpu_memory(void) {
     pbam_usb_puts(line);
 }
 
+// Protocol lines fit the existing 128-byte console buffer (32 payload bytes).
+static void handle_gpu_firmware(char **tok, int nt) {
+    alignas(PbamAdrenoFirmwareUpload) static unsigned char storage[sizeof(PbamAdrenoFirmwareUpload)];
+    static PbamAdrenoFirmwareUpload *upload = nullptr;
+    if (!upload) upload = new (storage) PbamAdrenoFirmwareUpload;
+    int error = EINVAL;
+    const char *op = "usage";
+    if (nt == 3 && str_eq(tok[2], "status")) { op = "status"; error = 0; }
+    else if (nt == 3 && str_eq(tok[2], "abort")) { op = "abort"; upload->abort(); error = 0; }
+    else if (nt == 3 && str_eq(tok[2], "commit")) { op = "commit"; error = upload->commit(); }
+    else if (nt == 4 && str_eq(tok[2], "begin")) {
+        op = "begin";
+        if (str_eq(tok[3], "pm4")) error = upload->begin(PbamAdrenoFirmwareFile::Kind::Pm4);
+        else if (str_eq(tok[3], "pfp")) error = upload->begin(PbamAdrenoFirmwareFile::Kind::Pfp);
+    } else if (nt == 5 && str_eq(tok[2], "data")) {
+        op = "data";
+        uint64_t offset = 0;
+        unsigned chars = 0;
+        while (chars < 7u && tok[3][chars]) ++chars;
+        if (chars <= 6u && parse_u64_hex(tok[3], &offset) && offset <= 19572u)
+            error = upload->append(static_cast<uint32_t>(offset), tok[4]);
+    }
+    char line[160];
+    snprintf(line, sizeof(line), "[GPU-FW] op=%s errno=%d active=%u received=%u expected=%u readback=0 execution=unverified\n",
+        op, error, upload->active() ? 1u : 0u, static_cast<unsigned>(upload->received()),
+        static_cast<unsigned>(upload->expected()));
+    pbam_usb_puts(line);
+}
+
 // Read the GCC graphics page only. GPU and SMMU register
 // accesses need separately established power, clocks and ownership; this command
 // does not enable them, authenticate ZAP, or submit work.
@@ -718,6 +748,7 @@ static void handle_cmd(char *cmd) {
             "  fb                    - report swap/blit, VBL and IPC counters only\n"
             "  gpu                   - read GCC graphics power/clock state only\n"
             "  gpu stage             - load pinned disk microcode and prepare CPU-owned DMA\n"
+            "  gpu fw <op>           - begin pm4|pfp / data hex_offset hex_bytes / commit / abort / status\n"
             "  tap [x y]             - inject touch tap (default 360 760)\n"
             "  swipe [x0 y0 x1 y1]   - inject 20-step touch swipe (default 360 1500 360 600)\n"
             "  tune [hex]            - get/set pbam_hid_tune (0x17 default, +0x20 evlog)\n"
@@ -742,6 +773,7 @@ static void handle_cmd(char *cmd) {
     } else if (str_eq(tok[0], "gpu")) {
         if (nt == 1) emit_gpu_power();
         else if (nt == 2 && str_eq(tok[1], "stage")) stage_gpu_memory();
+        else if (nt >= 2 && str_eq(tok[1], "fw")) handle_gpu_firmware(tok, nt);
         else pbam_usb_puts("[ERR] usage: gpu [stage]\n");
     } else if (str_eq(tok[0], "tap")) {
         uint32_t x = 360u, y = 760u;

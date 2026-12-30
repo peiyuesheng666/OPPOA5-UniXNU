@@ -38,8 +38,8 @@ static int vnode_open(const char *path, int flags, int cmode, int lookup,
     assert(flags == (FREAD | O_NONBLOCK) && cmode == 0 && lookup == VNODE_LOOKUP_NOFOLLOW);
     assert(ctx == vfs_context_kernel());
     ++opens;
-    const unsigned index = std::string(path) == "/private/var/firmware/adreno/a530_pm4.fw" ? 0 : 1;
-    if (index) assert(std::string(path) == "/private/var/firmware/adreno/a530_pfp.fw");
+    const unsigned index = std::string(path) == "/private/var/pbam-adreno-pm4.fw" ? 0 : 1;
+    if (index) assert(std::string(path) == "/private/var/pbam-adreno-pfp.fw");
     if (openError) return openError;
     *vp = &nodes[index]; return 0;
 }

@@ -59,8 +59,12 @@ The earlier v375 candidate is preserved.
 
 ### Explicit CPU-only staging from the XNU console
 
-`gpu stage` loads only `/private/var/firmware/adreno/a530_pm4.fw` and
-`a530_pfp.fw`, using `PbamAdrenoFirmwareFile.h`. Each must be a regular,
+The current source loads only `/private/var/pbam-adreno-pm4.fw` and
+`/private/var/pbam-adreno-pfp.fw` for `gpu stage`, using
+`PbamAdrenoFirmwareFile.h`. These are direct children of the mounted Data
+filesystem, so installing them needs no directory-creation syscall. The frozen
+v376 candidate retains the earlier `/private/var/firmware/adreno/a530_*.fw`
+paths and has no upload command. Each must be a regular,
 root-owned, single-link, exactly 0600 file, with the inventoried byte length and
 SHA256 from the local input staging script. The last path component is opened
 with `VNODE_LOOKUP_NOFOLLOW`; XNU 8792 does **not** provide an all-components
@@ -80,12 +84,12 @@ this polled USB console; the command is opt-in, not an IRQ/boot callback.
 
 This path does not access GPU/SMMU MMIO, change power/clocks, authenticate ZAP,
 route streams or submit commands. `cpu_prepared=1 execution=unverified` means
-exactly that. Firmware is **not yet installed**. XNU mounts a separate Data
-filesystem at `/private/var`, preferring its existing persistent eMMC-backed
-contents. Copying files to a Recovery directory or changing only the embedded
-fallback Data image does not establish that these paths exist in XNU. A local
-installation workflow into the actual mounted Data filesystem is still required;
-replacing the entire persistent Data image is not an installation step.
+exactly that. Firmware is **not yet installed on the phone**. XNU mounts a
+separate Data filesystem at `/private/var`, preferring its existing persistent
+eMMC-backed contents. Copying files to a Recovery directory or changing only
+the embedded fallback Data image does not establish that these paths exist in
+XNU. The explicit console upload below installs through the mounted filesystem;
+it has not yet been packaged or run on the phone.
 
 The implementation is object-compiled, host-tested and linked into the raw
 PBAM00 XNU kernel without undefined symbols; debug-symbol generation warnings
@@ -111,3 +115,54 @@ The local-input run additionally tests successful staging, 4/16 KiB host pages,
 retry before allocation, retained ownership, and all five allocation/prepare/
 cache-flush failure points. It cannot establish real XNU allocation, USB timing,
 GPU power, SMMU translation, command execution or hardware 3D.
+
+### Explicit ordinary-microcode installation (source after v376)
+
+The sole USB kernel thread now handles these opt-in commands:
+
+```text
+gpu fw status
+gpu fw begin pm4
+gpu fw data 0 <up-to-32-bytes-as-hex>
+gpu fw data 20 <next-up-to-32-bytes-as-hex>
+gpu fw commit
+gpu fw begin pfp
+...
+gpu fw commit
+```
+
+Offsets are hexadecimal byte offsets; each chunk must start exactly at the
+acknowledged `received` value. Each command fits the existing 128-byte line
+buffer. Wait for its `[GPU-FW]` response and check errno/state before sending
+the next command. There is no automatic retransmission or reconnect replay.
+`gpu fw abort` frees the bounded runtime transfer buffer; `begin` rejects an
+already active upload. No input bytes appear in status output.
+
+`commit` checks the complete pinned length/SHA256 before any filesystem access,
+then creates or writes only the corresponding fixed Data file, with no truncate
+on open and final-component NOFOLLOW. The vnode must be regular, root-owned,
+single-link, exactly 0600, and no larger than the pinned file. An existing file
+meeting these conditions may be replaced with the same pinned microcode; a
+shorter partial file can be repaired by an explicit retry. Writes use
+`IO_UNIT | IO_SYNC`; short writes and close errors are reported and retain the
+input for retry. Failure may leave a partial file. Success reports write/close
+completion, without file/partition readback or a claim of power-loss durability.
+A later `gpu stage` reads the files as its normal inputs, validates them and
+prepares CPU-owned DMA; installation itself does not allocate DMA or touch
+GPU/SMMU registers. ZAP/PAS authentication and the original security chain are
+unchanged. No whole-Data image replacement is needed.
+
+Host checks exercise the production upload class and console handler against
+VFS mocks, including chunk/offset/pin rejection and eleven VFS failure/retry
+cases. The optional local-input run transfers both actual pinned files through
+the handler; private bytes are never embedded in these tests:
+
+```bash
+python3 tests/pbam00/test_gpu_firmware_upload.py
+PBAM_ADRENO_LOCAL_FIRMWARE="$PWD/out/adreno-firmware" \
+  python3 tests/pbam00/test_gpu_firmware_upload.py
+```
+
+The current upload code also compiles with the real PBAM00 ARM64 kernel flags.
+Host mocks and object compilation do not prove USB transfer, real filesystem
+writes, persistence, DMA allocation or GPU execution on the phone.

@@ -18,7 +18,7 @@ class GpuStageTests(unittest.TestCase):
     def test_production_command_and_loader(self):
         source = (ROOT / 'drivers/pbam00/iokit/Kernel/PbamUsbSerial.cpp').read_text()
         begin = source.index('static void stage_gpu_memory(void) {')
-        end = source.index('\n// Read the GCC graphics page only.', begin)
+        end = source.index('\n// Protocol lines fit', begin)
         code = '#include "' + str(ROOT / 'tests/pbam00/adreno_firmware_file.cpp') + '"\n'
         code += source[begin:end]
         with tempfile.TemporaryDirectory(prefix='gpu-stage-', dir=os.environ.get('TMPDIR')) as tmp:

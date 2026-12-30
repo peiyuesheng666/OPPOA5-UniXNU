@@ -25,12 +25,8 @@ public:
     int load(Kind kind) {
         if (memory_) return EBUSY;
         if (kind != Kind::Pm4 && kind != Kind::Pfp) return EINVAL;
-        const bool pm4 = kind == Kind::Pm4;
-        const size_t bytes = pm4 ? 19572u : 16144u;
-        const char *path = pm4 ? "/private/var/firmware/adreno/a530_pm4.fw" :
-                                 "/private/var/firmware/adreno/a530_pfp.fw";
-        const char *pin = pm4 ? "6419f35956ec7307af83723fedfba752520bacd8389eda0d0120e185e4cb1d3f" :
-                                "7ab3cd917e1f875f6a8387f8bc5efcf11ce9c88542ef2fc3cbda7d4b7b163286";
+        const size_t bytes = expectedSize(kind);
+        const char *path = fixedPath(kind);
         vfs_context_t ctx = vfs_context_kernel();
         vnode_t vp = nullptr;
         int error = vnode_open(path, FREAD | O_NONBLOCK, 0,
@@ -59,16 +55,7 @@ public:
                     vfs_context_ucred(ctx), &residual, vfs_context_proc(ctx));
                 if (!error && residual) error = EIO;
                 if (!error) {
-                    SHA256_CTX hash;
-                    uint8_t digest[SHA256_DIGEST_LENGTH];
-                    SHA256_Init(&hash);
-                    SHA256_Update(&hash, memory_, bytes);
-                    SHA256_Final(digest, &hash);
-                    static const char hex[] = "0123456789abcdef";
-                    for (size_t i = 0; i < sizeof(digest); ++i) {
-                        if (hex[digest[i] >> 4] != pin[i * 2] ||
-                            hex[digest[i] & 15u] != pin[i * 2 + 1]) error = EAUTH;
-                    }
+                    error = verify(kind, memory_, bytes);
                 }
             }
         }
@@ -76,6 +63,31 @@ public:
         if (!error) error = closeError;
         if (error) release();
         return error;
+    }
+    static size_t expectedSize(Kind kind) {
+        return kind == Kind::Pm4 ? 19572u : kind == Kind::Pfp ? 16144u : 0u;
+    }
+    // Direct children of XNU's mounted Data; no Recovery/fallback assumptions.
+    static const char *fixedPath(Kind kind) {
+        return kind == Kind::Pm4 ? "/private/var/pbam-adreno-pm4.fw" :
+               kind == Kind::Pfp ? "/private/var/pbam-adreno-pfp.fw" : nullptr;
+    }
+    static int verify(Kind kind, const void *data, size_t bytes) {
+        if (!expectedSize(kind) || !data || bytes != expectedSize(kind)) return EINVAL;
+        const char *pin = kind == Kind::Pm4 ?
+            "6419f35956ec7307af83723fedfba752520bacd8389eda0d0120e185e4cb1d3f" :
+            "7ab3cd917e1f875f6a8387f8bc5efcf11ce9c88542ef2fc3cbda7d4b7b163286";
+        SHA256_CTX hash;
+        uint8_t digest[SHA256_DIGEST_LENGTH];
+        SHA256_Init(&hash);
+        SHA256_Update(&hash, data, bytes);
+        SHA256_Final(digest, &hash);
+        static const char hex[] = "0123456789abcdef";
+        for (size_t i = 0; i < sizeof(digest); ++i) {
+            if (hex[digest[i] >> 4] != pin[i * 2] ||
+                hex[digest[i] & 15u] != pin[i * 2 + 1]) return EAUTH;
+        }
+        return 0;
     }
     const void *data() const { return memory_; }
     size_t size() const { return bytes_; }
