@@ -16,10 +16,8 @@ extern "C" volatile uint64_t pbam_dslot_buf[32];
 extern "C" void pbam_hid_debug_dump(void);
 extern "C" void pbam_hid_inject_swipe(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1);
 extern "C" void pbam_hid_inject_tap(uint32_t x, uint32_t y);
-extern "C" volatile uint32_t *g_pbam_fb_ptr;
 extern "C" volatile uint32_t pbam_mfb_swaps;
 extern "C" volatile uint32_t pbam_mfb_blits;
-extern "C" volatile uint32_t pbam_mfb_last_nz;
 extern "C" volatile uint32_t pbam_mfb_reg_mask;
 extern "C" volatile uint32_t pbam_mfb_en_mask;
 extern "C" volatile uint32_t pbam_mfb_sel72_cnt;
@@ -53,6 +51,8 @@ extern "C" volatile uint32_t pbam_touch_ev;
 extern "C" volatile uint32_t pbam_touch_coords;
 extern "C" volatile uint32_t pbam_touch_x;
 extern "C" volatile uint32_t pbam_touch_y;
+extern "C" volatile uint32_t pbam_touch_tid;
+extern "C" volatile uint32_t pbam_touch_st;
 extern "C" volatile uint32_t pbam_hid_ready;
 extern "C" volatile uint32_t pbam_hid_drv;
 extern "C" volatile uint32_t pbam_hid_flags;
@@ -584,14 +584,14 @@ static bool parse_u32_dec(const char *s, uint32_t *out) {
 }
 
 static void emit_status(const char *tag) {
-    char line[192];
+    char line[256];
     snprintf(line, sizeof(line),
-        "[%s] up=%llums TPD:%c ev=%u c=%u (%u,%u) HID:rdy=%u drv=%u fl=%02x rcnt=%u rpt=%u disp=%u edge=%u err=%x USB:st=%u ev=%u tx=%u\n",
+        "[%s] up=%llums TPD:%c ev=%u c=%u (%u,%u) tid=%u st=%u HID:rdy=%u drv=%u fl=%02x rcnt=%u rpt=%u disp=%u edge=%u err=%x USB:st=%u ev=%u tx=%u\n",
         tag,
         (unsigned long long)now_ms(),
         (char)(pbam_touch_mode ? pbam_touch_mode : 'F'),
         pbam_touch_ev, pbam_touch_coords,
-        pbam_touch_x & 0xfffu, pbam_touch_y & 0xfffu,
+        pbam_touch_x & 0xfffu, pbam_touch_y & 0xfffu, pbam_touch_tid, pbam_touch_st,
         pbam_hid_ready & 1u, pbam_hid_drv & 1u,
         pbam_hid_flags & 0xffu, pbam_hid_rcnt,
         pbam_hid_reports, pbam_hid_disp, pbam_hid_edge, pbam_hid_err & 0xffffu,
@@ -601,32 +601,7 @@ static void emit_status(const char *tag) {
 
 static void emit_fb(void) {
     char ln[160];
-    volatile uint32_t *fb = g_pbam_fb_ptr;
-    if (!fb) {
-        snprintf(ln, sizeof(ln), "[FB] ptr=0 swaps=%u blits=%u\n",
-                 pbam_mfb_swaps, pbam_mfb_blits);
-        pbam_usb_puts(ln);
-        return;
-    }
-    uint32_t h_all = 2166136261u;
-    uint32_t h_mid = 2166136261u;
-    uint32_t h_bot = 2166136261u;
-    uint32_t nz = 0u;
-    for (uint32_t y = 0u; y < 1520u; y += 4u) {
-        volatile uint32_t *row = fb + y * 720u;
-        bool in_mid = (y >= 500u && y <= 1000u);
-        bool in_bot = (y >= 1380u && y <= 1519u);
-        for (uint32_t x = 0u; x < 720u; x += 4u) {
-            uint32_t px = row[x];
-            if ((px & 0xffffffu) != 0u) nz++;
-            h_all = (h_all ^ px) * 16777619u;
-            if (in_mid) h_mid = (h_mid ^ px) * 16777619u;
-            if (in_bot) h_bot = (h_bot ^ px) * 16777619u;
-        }
-    }
-    snprintf(ln, sizeof(ln),
-             "[FB] swaps=%u blits=%u last_nz=0x%x nz=%u hash=0x%08x mid=0x%08x bot=0x%08x\n",
-             pbam_mfb_swaps, pbam_mfb_blits, pbam_mfb_last_nz, nz, h_all, h_mid, h_bot);
+    snprintf(ln, sizeof(ln), "[FB] swaps=%u blits=%u\n", pbam_mfb_swaps, pbam_mfb_blits);
     pbam_usb_puts(ln);
     snprintf(ln, sizeof(ln),
              "[VBL] reg=0x%x en=0x%x s72=%u sent=%u err=0x%x sel=0x%016llx:0x%016llx\n",
@@ -697,7 +672,7 @@ static void handle_cmd(char *cmd) {
             "  s                     - status + uptime\n"
             "  dslot                 - dump 9 live ramoops lines\n"
             "  hid                   - deep IOHID dev/iface/drv/elements dump\n"
-            "  fb                    - snapshot framebuffer swaps/blits/nz/FNV-1a hashes\n"
+            "  fb                    - report swap/blit, VBL and IPC counters only\n"
             "  tap [x y]             - inject touch tap (default 360 760)\n"
             "  swipe [x0 y0 x1 y1]   - inject 20-step touch swipe (default 360 1500 360 600)\n"
             "  tune [hex]            - get/set pbam_hid_tune (0x17 default, +0x20 evlog)\n"
