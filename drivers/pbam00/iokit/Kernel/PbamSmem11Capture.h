@@ -10,8 +10,8 @@
 // Header reads are little-endian words; no channel-table or FIFO payload reads.
 // Allocate Snapshot on resident heap storage BEFORE entering the critical
 // section: its 8400-byte payload must not live on a kernel thread stack.
-// There is no concrete MMIO adapter or driver caller. Holding the allocator
-// lock does not itself prove SMD table publication or XNU channel ownership.
+// PbamSmem11Xnu supplies the concrete adapter; gpu smem is an explicit caller.
+// Holding this lock does not prove SMD table publication or channel ownership.
 template <typename Io> class PbamSmem11Capture {
 public:
     using Lock = PbamSfpbLock<Io>;

@@ -365,8 +365,9 @@ those fields from Recovery text. It reads no channel table or FIFO and makes no
 claim about their publication consistency or SMD/RPM channel ownership.
 
 The supplied I/O must be mapped, resident, non-sleeping and non-throwing, with
-full device/memory barriers and all local clients serialized. There is still no
-concrete MMIO adapter or driver caller. `tests/pbam00/test_smem11_capture.py`
+full device/memory barriers and all local clients serialized. The concrete XNU
+adapter and explicit console caller are described below.
+`tests/pbam00/test_smem11_capture.py`
 checks the production capture with fake I/O under ASan/UBSan; this does not prove
 a live lock acquisition, shared-memory capture, RPM vote or GPU execution.
 
@@ -392,8 +393,9 @@ rejection, partial setup failures, local contention, inherited APPS ownership,
 and interrupt restoration under host ASan/UBSan. Its ordinary host memory does
 not emulate SFPB arbitration; the generic capture/lock tests cover injected
 ownership failures separately. ARM64 object compilation proves API compatibility
-only. There is still no driver/console caller or live mapping/lock evidence,
-and this source has not changed or replaced the pinned v377 boot candidate.
+only. The explicit console caller below has compiled with real PBAM00 ARM64
+flags; live mapping/lock evidence is still absent. This source has not changed
+or replaced the pinned v377 boot candidate.
 
 ### SMEM allocation-header resource declaration
 
@@ -419,3 +421,36 @@ not grant memory mappings, allocation-lock or RPM channel ownership. The
 existing `PbamSmem11Xnu` adapter separately checks page bounds/RAM aliases and
 serializes its bounded capture under a shared local lock. No automatic SMEM,
 FIFO or RPM operation is added. The pinned v377 candidate is unchanged.
+
+
+### Explicit allocator-header console diagnostic
+
+`gpu smem` is handled only by the sole sleepable USB console thread. Each call
+checks the current resource declaration before allocating or mapping anything.
+Its Snapshot lives on resident heap storage and is destroyed/freed on every
+result path; the >8 KiB header never occupies a kernel thread stack. One shared
+IOSimpleLock serializes all local allocation-lock users. The capture object
+and mappings remain resident until reboot. Heap and lock allocation failures
+can be retried; a failed mapping attempt is reported as requiring reboot and
+is not silently recreated. An inherited/faulted remote lock is never reset.
+
+The command reports bounded header capture status and looks up allocation
+metadata for items 13, 266, 18 and 342 only after successful capture. Missing or
+rejected items retain zeroed spans. IDs 18/342 are diagnostic candidates, not a
+claim that a current channel assigns them to RPM. No channel table, FIFO,
+channel reset, notification, RPM request, power vote or GPU execution is added.
+There is no automatic boot-time invocation. The existing pinned v377 image
+does not include this command.
+
+```bash
+python3 tests/pbam00/test_smem_console.py
+```
+
+The test extracts the actual production command and uses the real resource
+and header decoders with host SecureDT/heap/capture mocks. ASan/UBSan covers
+18 scenarios: resource rejection, null/error DT APIs, failed heap/lock
+allocation and retry, persistent map failure, repeated success, missing items,
+resource removal after initialization, and each capture error after success.
+It checks balanced snapshot lifetime, one mapping setup, and no stale item
+output. Capture and SFPB arbitration are not emulated here; their separate
+tests and real-device evidence must not be conflated with this host coverage.
