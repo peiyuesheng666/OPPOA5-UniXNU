@@ -280,3 +280,28 @@ returned HTTP404, not board evidence. In particular the previously saved
 `sfpb-source-tree-latest` tree is a LineageOS Xiaomi tree, not this OPPO commit;
 its DTS filenames must not be substituted as PBAM00 primary-source authority.
 The raw local audit is `out/live/rpm-notification-resource-audit.path`.
+
+## Explicit owned-SPI dispatch core (not routed on a phone)
+
+`PbamGicDispatchOwnedOne()` accepts one retained immutable SPI registration.
+An invalid registration is rejected before controller/IAR access. Only the
+exact registered SPI calls its bounded nonblocking service, once, before EOI.
+A service failure stays `PBAM_GIC_SPI_FAILED`; EOI failure is never success
+or retried. Special acknowledgements never call the source or write EOI.
+The existing `PbamGicDispatchOne()` remains the timer/SGI-only entry point,
+preserving old result numbers and the current PE adapter's behavior.
+
+Host ASan/UBSan tests pass 16,408 core cases, including all 1,024 INTIDs and
+eight IAR source-bit combinations, service/EOI failures and old-path comparison.
+The entire current production PE adapter passes 65,608 synthetic cases with
+the new core, and the real XNU PBAM00 PE translation unit compiles as an ARM64
+object. None of these checks establishes interrupt ownership or phone delivery.
+
+No adapter registration, IRQ200 enable/routing, notification-page broker or
+physical channel reconciliation is implemented by this change. The current
+adapter still uses the legacy entry point. Before connecting an owner, it must
+also gain explicit all-CPU failure handling for acquired-but-unserviced sources;
+its existing secondary-CPU early return is not a safe unknown-SPI policy.
+A registration object or a successful EOI is not proof of resource authority,
+a remote ACK, supply success or GPU execution. The audited v381 boot image
+has not changed or been tested on the phone.
