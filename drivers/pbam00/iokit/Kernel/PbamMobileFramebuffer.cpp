@@ -492,6 +492,13 @@ public:
         return registerNotificationPort(port, type, (io_user_reference_t)refCon);
     }
 
+    void free() override {
+        // initWithTask publishes this client before attach/start can fail.
+        // Those openClient error paths release without stop/clientClose.
+        cleanupNotifications();
+        IOUserClient::free();
+    }
+
     void stop(IOService *provider) override {
         cleanupNotifications();
         IOUserClient::stop(provider);
