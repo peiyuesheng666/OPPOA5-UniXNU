@@ -9,6 +9,7 @@ import subprocess
 import sys
 
 from sync_stage_hooks import synchronize_enabled_hooks
+from package_resources import prepare_package_environment
 
 R = pathlib.Path(__file__).resolve().parents[2]
 SCRIPT_DIR = pathlib.Path(__file__).resolve().parent
@@ -19,6 +20,7 @@ XNU_SRC = pathlib.Path(os.environ.get("PBAM_XNU_SRC", "/root/pbam00-build/ios16-
 
 v = sys.argv[1]
 assert re.fullmatch(r"v[0-9]+[a-z]?", v)
+package_environment = prepare_package_environment(R, os.environ, v)
 
 f = R / "UniXNU-pbam00/scripts/stage_phone_stream_loader.py"
 s = f.read_text()
@@ -192,7 +194,7 @@ res = {
 print("LAYOUT_PASS", flush=True)
 
 with (E / f"package-{v}.log").open("w") as out:
-    proc = subprocess.run(["sh", str(SCRIPT_DIR / "build_pkg_v10.sh")], cwd=R, stdout=out, stderr=subprocess.STDOUT)
+    proc = subprocess.run(["sh", str(SCRIPT_DIR / "build_pkg_v10.sh")], cwd=R, env=package_environment, stdout=out, stderr=subprocess.STDOUT)
 for a, d in [("build_v10.log", f"build-chain-{v}.log"), ("asm_v10.log", f"asm-chain-{v}.log"), ("pkg_v10.log", f"pkg-chain-{v}.log")]:
     src = TMP / a
     if src.exists():
