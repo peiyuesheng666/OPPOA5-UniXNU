@@ -305,3 +305,30 @@ its existing secondary-CPU early return is not a safe unknown-SPI policy.
 A registration object or a successful EOI is not proof of resource authority,
 a remote ACK, supply success or GPU execution. The audited v381 boot image
 has not changed or been tested on the phone.
+
+
+## Reserved SMEM pages in the physical SMD factory
+
+The v380 phone recorded the coarse RAM envelope `0x20204000+0xde000000`,
+which includes the board's primary SMEM reservation. Metadata mappings already
+use the core `pbam_smem_reserved_pages(start, length)` proof; the physical SMD
+factory now uses that same proof for its info/FIFO CPU pages rather than
+rejecting them solely because they intersect that envelope. The exception is
+restricted to complete pages inside `0x86300000..0x86400000`. Auxiliary SMEM,
+notification pages and real RAM do not obtain this exception.
+
+The core proof is checked before approval and again before each mapping,
+including a coalesced range. Revocation fails closed and retires all maps made
+so far; neither the mapping permit nor the remote channel lease is reissued.
+This proves only the core's reservation/absence of VM and linear aliases,
+not remote ownership, publication, compatible existing device aliases or a
+notification aperture.
+
+The unchanged factory failed the synthetic v380-envelope comparison despite
+a positive simulated core proof. The corrected factory passes 162 host
+fake-IOKit cases, 11 combined regression tests and compilation as an object
+against the real XNU ARM64 headers. Raw evidence is retained in
+`out/test-logs/smd-reserved-pages-20261231T0221/`.
+Commit `9d5fd7da6d74ef418e66186fe919a252e7f21d1d` is source/object validation
+only: it is not linked, packaged or flashed. The audited v381 candidate bytes
+remain unchanged, with zero phone attempts; GPU execution remains unverified.
