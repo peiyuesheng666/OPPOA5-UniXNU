@@ -132,6 +132,33 @@ handshake/ownership failure, each fallible I/O point, and delivery to the real
 `PbamRpmV0Exchange` with stale-ID and matching-ACK boundaries. These tests do
 not establish real remote publication, ownership, electrical or GPU behavior.
 
+## Serialized production RPM request service (not active on a phone)
+
+`PbamRpmChannel.h` connects the production `PbamSmdPacketChannel` and
+`PbamRpmV0Exchange` with one noncopyable service and message-ID namespace.
+Its service gate is distinct from the backend's short device-I/O gate and spans
+ID allocation plus the sole send. Integrators must retain exactly one service
+for all RPM clients and keep the reconciled backend lease alive across faults.
+
+The packet must already be opened by its actual exclusive owner; configuring
+the service neither proves ownership nor sends a request. Configuration returns
+`Ok`, a sent request returns `Pending`, and only a complete matching reply
+returns `Ack`. `RemoteError` carries a valid matching ACK but rejects the vote.
+Each explicit poll performs at most one receive. Stale replies cannot complete
+a request; timeout/clock regression wins before another packet access.
+Malformed packets, remote closure, send/receive/notification failures and ID
+exhaustion fault the service without implicit resubmission or recovery.
+Snapshot accessors require the same service serialization and lifetime rules.
+
+Host ASan/UBSan tests exercise both real packet layouts with simulated remote
+I/O, 1,024 serialized requests, stale/matching/rejected ACKs and all fallible
+send/receive I/O points. The actual XNU PBAM00 ARM64 headers/flags also compile
+the service as an object. These are not evidence of a phone channel, supply
+ACK, GDSC, GPU execution or hardware 3D. There is no concrete notification
+broker, owned IRQ200 handler, reconciled physical backend, automatic supply
+client or new linked/packaged kernel. The existing audited v381 candidate is
+unchanged and remains pending a fresh attended phone test.
+
 ## Exact-width mapped-access adapter (not mapped on a phone)
 
 `PbamSmdMappedIo.h` bridges the packet owner to caller-supplied uncached
