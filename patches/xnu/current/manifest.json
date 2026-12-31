@@ -27,6 +27,17 @@
           "current_sha256": "8e34ef342d1c9c2cdea86fd7bab01a71c8bcce388cc44372b07249890457b9b0"
         }
       ]
+    },
+    {
+      "file": "0003-apcs-shared-device-map.patch",
+      "sha256": "57f4fc429f5b9387f1a70a4d08ca3430ea0d7be59691ca5dd44028803ae4f22f",
+      "files": [
+        {
+          "path": "osfmk/arm/io_map.c",
+          "base_sha256": "e475ed0a8140a2a03caa622e0f7294c686f8695bbc187559f66d0ab6d6e6207f",
+          "current_sha256": "f1c4d9df35fec6ac846aaeb3f9bc928cee8aa5b9b690fd6d5f04ef776db5d5b4"
+        }
+      ]
     }
   ]
 }

@@ -1,0 +1,222 @@
+--- a/osfmk/arm/io_map.c
++++ b/osfmk/arm/io_map.c
+@@ -1,133 +1,219 @@
+ /*
+  * Copyright (c) 2007 Apple Inc. All rights reserved.
+  *
+  * @APPLE_OSREFERENCE_LICENSE_HEADER_START@
+  *
+  * This file contains Original Code and/or Modifications of Original Code
+  * as defined in and that are subject to the Apple Public Source License
+  * Version 2.0 (the 'License'). You may not use this file except in
+  * compliance with the License. The rights granted to you under the License
+  * may not be used to create, or enable the creation or redistribution of,
+  * unlawful or unlicensed copies of an Apple operating system, or to
+  * circumvent, violate, or enable the circumvention or violation of, any
+  * terms of an Apple operating system software license agreement.
+  *
+  * Please obtain a copy of the License at
+  * http://www.opensource.apple.com/apsl/ and read it before using this file.
+  *
+  * The Original Code and all software distributed under the License are
+  * distributed on an 'AS IS' basis, WITHOUT WARRANTY OF ANY KIND, EITHER
+  * EXPRESS OR IMPLIED, AND APPLE HEREBY DISCLAIMS ALL SUCH WARRANTIES,
+  * INCLUDING WITHOUT LIMITATION, ANY WARRANTIES OF MERCHANTABILITY,
+  * FITNESS FOR A PARTICULAR PURPOSE, QUIET ENJOYMENT OR NON-INFRINGEMENT.
+  * Please see the License for the specific language governing rights and
+  * limitations under the License.
+  *
+  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
+  */
+ /*
+  * @OSF_COPYRIGHT@
+  */
+ /*
+  * Mach Operating System Copyright (c) 1991,1990 Carnegie Mellon University
+  * All Rights Reserved.
+  *
+  * Permission to use, copy, modify and distribute this software and its
+  * documentation is hereby granted, provided that both the copyright notice
+  * and this permission notice appear in all copies of the software,
+  * derivative works or modified versions, and any portions thereof, and that
+  * both notices appear in supporting documentation.
+  *
+  * CARNEGIE MELLON ALLOWS FREE USE OF THIS SOFTWARE IN ITS "AS IS" CONDITION.
+  * CARNEGIE MELLON DISCLAIMS ANY LIABILITY OF ANY KIND FOR ANY DAMAGES
+  * WHATSOEVER RESULTING FROM THE USE OF THIS SOFTWARE.
+  *
+  * Carnegie Mellon requests users of this software to return to
+  *
+  * Software Distribution Coordinator  or  Software.Distribution@CS.CMU.EDU
+  * School of Computer Science Carnegie Mellon University Pittsburgh PA
+  * 15213-3890
+  *
+  * any improvements or extensions that they make and grant Carnegie Mellon the
+  * rights to redistribute these changes.
+  */
+ /*
+  */
+ 
+ #include <mach/vm_param.h>
+ #include <vm/vm_kern.h>
+ #include <vm/vm_map.h>
+ #include <arm/pmap.h>
+ #include <san/kasan.h>
+ 
+ extern vm_offset_t virtual_space_start;     /* Next available kernel VA */
+ 
+ #define IO_MAP_SIZE            (8ul << 20)
+ 
+ __startup_data static struct mach_vm_range io_range;
+ static SECURITY_READ_ONLY_LATE(vm_map_t) io_submap;
+ KMEM_RANGE_REGISTER_STATIC(io_submap, &io_range, IO_MAP_SIZE);
+ 
+ __startup_func
+ static void
+ io_map_init(void)
+ {
+ 	vm_map_will_allocate_early_map(&io_submap);
+ 	io_submap = kmem_suballoc(kernel_map, &io_range.min_address, IO_MAP_SIZE,
+ 	    VM_MAP_CREATE_NEVER_FAULTS | VM_MAP_CREATE_DISABLE_HOLELIST,
+ 	    VM_FLAGS_FIXED_RANGE_SUBALLOC, KMS_PERMANENT | KMS_NOFAIL,
+ 	    VM_KERN_MEMORY_IOKIT).kmr_submap;
+ }
+ STARTUP(KMEM, STARTUP_RANK_LAST, io_map_init);
+ 
++/* PBAM00 shared APCC mapping: CPU Cluster-1 mux and RPM notify word.
++ * Mapping/cache lifetime only, NOT a per-edge lease or permission to notify.
++ * All io_map callers share one permanent Device alias for this 4 KiB page.
++ * Do not round a four-byte DT resource into exclusive page authority.
++ * 16 KiB configurations fail closed: the extra physical pages are unproved.
++ * The first mapper performs the original io_map allocation; concurrent/reentrant
++ * callers return unavailable instead of waiting or creating another alias.
++ */
++#if defined(ARM64_BOARD_CONFIG_PBAM00)
++#define PBAM_APCS_SHARED_PHYSICAL ((vm_offset_t)0x0b011000u)
++#define PBAM_APCS_SHARED_BYTES ((vm_size_t)0x1000u)
++static unsigned int pbam_apcs_mapping_state; /* 0 new, 1 mapping, 2 ready, 3 fault */
++static vm_offset_t pbam_apcs_mapping_address;
++
++/* Classify the full CPU-page footprint, not merely the logical byte request. */
++static int
++pbam_apcs_mapping_request(vm_map_offset_t physical, vm_size_t bytes)
++{
++	const vm_map_offset_t mask = (vm_map_offset_t)PAGE_MASK;
++	if (!bytes || bytes > (vm_map_offset_t)-1 - physical ||
++	    !mask || (mask & (mask + 1u))) {
++		return -1;
++	}
++	const vm_map_offset_t first = physical & ~mask;
++	const vm_map_offset_t last = (physical + bytes - 1u) | mask;
++	if (first >= PBAM_APCS_SHARED_PHYSICAL + PBAM_APCS_SHARED_BYTES ||
++	    last < PBAM_APCS_SHARED_PHYSICAL) {
++		return 0;
++	}
++	if (PAGE_SIZE != PBAM_APCS_SHARED_BYTES ||
++	    physical < PBAM_APCS_SHARED_PHYSICAL ||
++	    physical >= PBAM_APCS_SHARED_PHYSICAL + PBAM_APCS_SHARED_BYTES ||
++	    bytes > PBAM_APCS_SHARED_PHYSICAL + PBAM_APCS_SHARED_BYTES - physical) {
++		return -1;
++	}
++	return 1;
++}
++
++/* Inspection only: never maps, claims an edge, or accesses device contents.
++ * The page is permanent; it must not be passed to ml_io_unmap.
++ * Returned VA/size attest only this mapper's retained allocation/requested
++ * cache policy, not absence of firmware or direct-pmap/IOMemoryDescriptor aliases.
++ */
++int pbam_apcs_shared_mapping(vm_offset_t *address, vm_size_t *bytes);
++int
++pbam_apcs_shared_mapping(vm_offset_t *address, vm_size_t *bytes)
++{
++	if (address) { *address = 0; }
++	if (bytes) { *bytes = 0; }
++	if (!address || !bytes ||
++	    __atomic_load_n(&pbam_apcs_mapping_state, __ATOMIC_ACQUIRE) != 2u) {
++		return 0;
++	}
++	*address = pbam_apcs_mapping_address;
++	*bytes = PBAM_APCS_SHARED_BYTES;
++	return 1;
++}
++#endif
++
+ /*
+  * Allocate and map memory for devices that may need to be mapped before
+  * Mach VM is running. Allows caller to specify mapping protection
+  */
+ vm_offset_t
+ io_map(
+ 	vm_map_offset_t         phys_addr,
+ 	vm_size_t               size,
+ 	unsigned int            flags,
+ 	vm_prot_t               prot,
+ 	bool                    unmappable)
+ {
++#if defined(ARM64_BOARD_CONFIG_PBAM00)
++	const int shared = pbam_apcs_mapping_request(phys_addr, size);
++	if (shared < 0) { return 0; }
++	if (shared) {
++		if (flags != VM_WIMG_IO || prot != VM_PROT_DEFAULT || unmappable) {
++			return 0; /* Never create an incompatible/protection/lifetime alias. */
++		}
++		unsigned int expected = 0;
++		if (!__atomic_compare_exchange_n(&pbam_apcs_mapping_state, &expected,
++		    1u, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
++			return expected == 2u ? pbam_apcs_mapping_address +
++			       (phys_addr - PBAM_APCS_SHARED_PHYSICAL) : 0;
++		}
++	}
++#endif
+ 	vm_offset_t start_offset = phys_addr - trunc_page(phys_addr);
+ 	vm_offset_t alloc_size   = round_page(size + start_offset);
+ 	vm_offset_t start;
+ 
+ 	phys_addr = trunc_page(phys_addr);
+ 
+ 	if (startup_phase < STARTUP_SUB_KMEM) {
+ 		/*
+ 		 * VM is not initialized.  Grab memory.
+ 		 */
+ 		start = virtual_space_start;
+ 		virtual_space_start += round_page(size);
+ 
+ 		assert(flags == VM_WIMG_WCOMB || flags == VM_WIMG_IO);
+ 
+ 		if (flags == VM_WIMG_WCOMB) {
+ 			pmap_map_bd_with_options(start, phys_addr,
+ 			    phys_addr + alloc_size, prot, PMAP_MAP_BD_WCOMB);
+ 		} else {
+ 			pmap_map_bd(start, phys_addr, phys_addr + alloc_size, prot);
+ 		}
+ #if KASAN
+ 		kasan_notify_address(start + start_offset, size);
+ #endif
+ 	} else {
+ 		kma_flags_t kmaflags = KMA_NOFAIL | KMA_PAGEABLE;
+ 
+ 		if (unmappable) {
+ 			kmaflags |= KMA_DATA;
+ 		} else {
+ 			kmaflags |= KMA_PERMANENT;
+ 		}
+ 
+ 		kmem_alloc(unmappable ? kernel_map : io_submap,
+ 		    &start, alloc_size, kmaflags, VM_KERN_MEMORY_IOKIT);
+ 		pmap_map(start, phys_addr, phys_addr + alloc_size, prot, flags);
+ 	}
++#if defined(ARM64_BOARD_CONFIG_PBAM00)
++	if (shared) {
++		if (!start || (start & PAGE_MASK) ||
++		    start > (vm_offset_t)-1 - PBAM_APCS_SHARED_BYTES) {
++			/* Retain any allocation and the failed attempt; never reissue it. */
++			__atomic_store_n(&pbam_apcs_mapping_state, 3u, __ATOMIC_RELEASE);
++			return 0;
++		}
++		pbam_apcs_mapping_address = start;
++		__atomic_store_n(&pbam_apcs_mapping_state, 2u, __ATOMIC_RELEASE);
++	}
++#endif
+ 	return start + start_offset;
+ }
