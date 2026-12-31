@@ -350,7 +350,10 @@ the owned-SPI core still passes 16,408 cases. The real PBAM00 XNU PE translation
 unit also compiles as an ARM64 object. Evidence is retained under the path
 recorded in `out/live/gpu-irq-all-cpu-evidence.path`. These are not real IRQ
 delivery, panic recovery, eight-core stability or GPU execution evidence.
-Commit `c04a0daab6cbe05c1c96fcc9a32484070605c8e8` is not linked or packaged.
+At the object-test checkpoint, commit
+`c04a0daab6cbe05c1c96fcc9a32484070605c8e8` was not linked or packaged.
+The production raw-link result below supersedes only that core/PE linkage
+boundary; it does not establish any physical IRQ ownership or delivery.
 The current adapter still uses the timer/SGI-only entry point: it does not own
 or enable IRQ200.
 
@@ -423,3 +426,43 @@ No reset, notify, supply vote, IRQ200 enable, firmware authentication or GPU
 submission is performed by mapping creation. The existing audited v381 image
 is unchanged and has zero phone attempts; a new attended physical test remains
 required. No image/partition/pixel readback is permitted.
+
+
+## Production raw linkage and packet-head acknowledgement (2026-12-31)
+
+The staged production tree was actually rebuilt at source HEAD
+`1ca7552d2edcfaf183e23c4a82b5931140a6f3f3`. The full raw XNU link completed
+at 02:50:14 UTC with return code zero, after recompiling the PE adapter and
+`io_map.c`. Its retained symbol table contains `PbamGicDispatchOwnedOne`,
+`pbam_apcs_shared_mapping` and `pbam_smem_reserved_pages`.
+Evidence: `out/test-logs/gpu-core-production-link-20261231T0252/`,
+including `build.stdout`, `build.stderr` and `raw-nm.stdout`.
+Existing dsymutil warnings remain in the original output. Directory labels
+are not execution timestamps.
+
+Only these linked core/PE paths have this stronger production evidence.
+The mapped factory and RPM service still lack a real caller; no reconciled
+physical channel lease or bounded whole-edge acknowledgement exists.
+No IRQ200 route/enable, RPM S2 ACK, PAS13 authentication, SMMU setup or GPU
+submission/completion has been demonstrated. The raw file was not prelinked
+or packaged, and the admitted v381 image remains byte-identical and unflashed.
+
+Packet-owner commit `445ee2632edd2d69180a8ae9e965507860839b7d` moves
+the RX `fHEAD` acknowledgement before the remote-head snapshot and removes
+the late clear after copying. The old order could erase a new remote packet's
+indication arriving during the copy; partial packets also left an already
+observed indication uncleared. This ordering follows
+`qcom_smd_channel_intr()` in the fixed OPPO source
+`1861890f9c72331083302571733c2c8e1e6d4985`.
+It keeps the persistent reconciled-owner gate, exact flag widths, bounded
+single-packet receive, untouched partial RX tail/output and no automatic retries.
+
+The original owner fails the new fake-remote race comparison. The correction
+passes 157,634 packet assertions and 57 injected I/O-failure points; mapped
+I/O, physical-mapping factory and RPM service regressions also pass.
+The actual packet methods compile against the real XNU ARM64 headers.
+Evidence is recorded in `out/live/gpu-smd-head-ack-evidence.path`.
+This packet correction is not included in the earlier raw-link result or v381.
+These tests are host/synthetic-remote and ARM64-object tests, not phone tests,
+not proof of acknowledging every source on RPM edge15, and not permission
+to enable IRQ200 or claim GPU/hardware-3D success.
