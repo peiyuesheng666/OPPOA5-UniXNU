@@ -93,7 +93,7 @@
  
  /*
   * Forward declarations - kernel internal routines
-@@ -316,6 +365,14 @@
+@@ -316,6 +365,18 @@
  	/* auto redeem the voucher in the message */
  	ipc_voucher_receive_postprocessing(kmsg, (mach_msg_option_t)option64);
  
@@ -103,18 +103,22 @@
 +	    ipc_kmsg_get_trailer(kmsg, false)->msgh_audit,
 +	    *task_get_audit_token(current_task()));
 +	mach_msg_id_t pbam_rx_id = ikm_header(kmsg)->msgh_id;
++	/* ith_msize is the too-large result, not the successful message size. */
++	/* Save the complete user-layout size before copyout mutates/frees kmsg. */
++	mach_msg_size_t pbam_rx_expected = pbam_rx_match ?
++	    ipc_kmsg_copyout_size(kmsg, map) : 0;
 +#endif
 +
  	/* Save destination port context for the trailer before copyout */
  	context = ikm_header(kmsg)->msgh_remote_port->ip_context;
  
-@@ -356,6 +413,10 @@
+@@ -356,6 +417,10 @@
  		    aux_rcv_addr, aux_rcv_size, trailer_size, &cpout_msg_size, &cpout_aux_size);
  		/* kmsg freed */
  	}
 +
 +#if defined(ARM64_BOARD_CONFIG_PBAM00)
-+	pbam_ipc_rx_finish(pbam_rx_match, mr, msg_size, cpout_msg_size, pbam_rx_id);
++	pbam_ipc_rx_finish(pbam_rx_match, mr, pbam_rx_expected, cpout_msg_size, pbam_rx_id);
 +#endif
  
  	if (sizep) {

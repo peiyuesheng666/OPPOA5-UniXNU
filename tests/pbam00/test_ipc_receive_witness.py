@@ -49,11 +49,19 @@ class ReceiveWitnessTests(unittest.TestCase):
 
     def test_finish_only_saved_scalars(self):
         added = added_lines()
-        self.assertIn('pbam_ipc_rx_finish(pbam_rx_match, mr, msg_size, cpout_msg_size, pbam_rx_id);', added)
+        self.assertIn('pbam_ipc_rx_finish(pbam_rx_match, mr, pbam_rx_expected, cpout_msg_size, pbam_rx_id);', added)
         finish = diagnostic_block().split('pbam_ipc_rx_finish(', 1)[1]
         self.assertNotIn('kmsg->', finish)
         self.assertNotIn('ikm_header', finish)
         self.assertIn(' /* kmsg freed */'.strip(), PATCH.read_text())
+
+    def test_expected_size_is_saved_before_copyout(self):
+        added = added_lines()
+        save = added.index('mach_msg_size_t pbam_rx_expected = pbam_rx_match ?')
+        self.assertIn('ipc_kmsg_copyout_size(kmsg, map) : 0;', added)
+        finish = added.index('pbam_ipc_rx_finish(pbam_rx_match, mr, pbam_rx_expected, cpout_msg_size, pbam_rx_id);')
+        self.assertLess(save, finish)
+        self.assertNotIn('pbam_ipc_rx_finish(pbam_rx_match, mr, msg_size,', added)
 
     def test_no_behavioral_override(self):
         diag = diagnostic_block()
