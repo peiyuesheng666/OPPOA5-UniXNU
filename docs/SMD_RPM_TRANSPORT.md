@@ -95,6 +95,43 @@ lengths, remote closure, notification errors and timeouts must never be promoted
 to successful power-up or silently retried. Supply ACKs still do not prove GDSC,
 clock, authenticated PAS13, SMMU, GPU completion or hardware 3D operation.
 
+## Bounded packet owner implementation (not yet a hardware backend)
+
+`PbamSmdPacketChannel.h` implements one noncopyable serialized owner, explicit
+CLOSED -> OPENING -> OPENED notification/observation, bounded opening timeout,
+and send/receive of RPM payloads up to 252 bytes. After reconciliation it
+initializes only APPS-owned signal flags, never indices or remote state, and
+acknowledges observed RX state flags. It supplies exact byte/word
+info offsets and field widths, a 20-byte little-endian packet header, reserved
+empty-slot capacity, wrapped FIFO transfers, and device-ordering callbacks.
+The resident owner's expected TX head and RX tail detect another local writer;
+remote closure/reset, malformed publication, I/O or notification failure faults
+the owner without automatic retry. No caller output is released after a failed
+receive notification. Publication alone is never an RPM ACK or supply success.
+
+A backend must provide a persistent reconciled exclusive lease and a shared
+local gate. An inherited OPENED channel or nonzero/drain-incomplete indices are
+rejected, not reset by this class. Recovery must retain the lease and reconcile
+channel/old replies/uncertain power state; constructing another owner is not
+recovery. `claimReconciled()` is an integration obligation, not proof obtained
+from repeatable metadata. The backend must use verified uncached mappings,
+exact-width flag accesses, aligned word FIFO I/O even for an unaligned caller
+buffer, device barriers, and the actual owned edge notification/interrupt.
+There is no physical-address backend, IRQ handler, automatic caller, periodic
+poller, RPM supply client or GPU execution claim in this implementation.
+
+RX peeks a whole bounded packet before advancing tail. Partial headers/bodies
+leave RX tail and caller output unchanged; because admitted packets are
+strictly smaller than the ring, the remote can publish the entire bounded
+packet without relying on early header consumption. This is intentionally not
+an implementation of the reference driver's extended/streaming large packets.
+The opaque trailing 16 header bytes are not interpreted as RPM payload.
+`test_smd_packet_channel.py` runs the production owner under host ASan/UBSan;
+its fake backend exercises both layouts, wrap/capacity/partial publication,
+handshake/ownership failure, each fallible I/O point, and delivery to the real
+`PbamRpmV0Exchange` with stale-ID and matching-ACK boundaries. These tests do
+not establish real remote publication, ownership, electrical or GPU behavior.
+
 ## Validation boundary
 
 Keep raw host and phone output and register every attempt with `report.py`.
