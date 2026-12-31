@@ -11,7 +11,7 @@ import subprocess
 import sys
 import time
 import winreg
-from serial_events import SerialEvents, TouchCapture
+from serial_events import GpuCapture, SerialEvents, TouchCapture
 
 NO_WIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 GENERIC_READ = 0x80000000
@@ -148,8 +148,11 @@ def capture_serial(port: str, log_path: Path, stop_flag: list[bool], send_cmd: s
         sent_status = False
         t0 = time.monotonic()
         events = SerialEvents()
-        native_edge = log_path.name in ('v372-usb-serial.log', 'v373-usb-serial.log', 'v374-usb-serial.log', 'v375-usb-serial.log', 'v377-usb-serial.log', 'v378-usb-serial.log', 'v379-usb-serial.log', 'v380-usb-serial.log')
+        native_edge = log_path.name in ('v372-usb-serial.log', 'v373-usb-serial.log', 'v374-usb-serial.log', 'v375-usb-serial.log', 'v377-usb-serial.log', 'v378-usb-serial.log', 'v379-usb-serial.log', 'v380-usb-serial.log', 'v381-usb-serial.log')
         capture = TouchCapture(native_edge=native_edge) if v370_trace else None
+        gpu = (GpuCapture() if v370_trace and not passive and
+               log_path.name == 'v381-usb-serial.log' else None)
+        manual_control = False
         with log_path.open("ab") as lf, log_path.with_suffix('.events').open('a', encoding='utf-8') as ef:
             events.offset = lf.tell()
             print(f'USB_RX+{events.offset} OPEN: {port} passive={passive}', file=ef, flush=True)
@@ -168,17 +171,30 @@ def capture_serial(port: str, log_path: Path, stop_flag: list[bool], send_cmd: s
 
             while not stop_flag[0] and (time.monotonic() - t0) < duration:
                 auto = None
+                if gpu and cmd_file.exists():
+                    gpu.cancel()
+                    capture.stopped = True
+                    manual_control = True
                 can_send = (read_once and not passive and not events.panicked and
                             not events.pending and 'tx_error' not in info)
                 if not can_send or cmd_file.exists():
                     pass
-                elif not sent_status and (time.monotonic() - t0) > 1.2:
+                elif not manual_control and not sent_status and (time.monotonic() - t0) > 1.2:
                     sent_status = True
                     auto = send_cmd or 's'
-                elif capture and sent_status:
-                    auto = capture.poll(time.monotonic())
+                elif capture and sent_status and not manual_control:
+                    now = time.monotonic()
+                    if gpu and not gpu.finished:
+                        # Let touch setup request tune36, but never interleave
+                        # automatic fb with the metadata request/response queue.
+                        auto = (gpu.poll(now) if capture.sent_tune else
+                                capture.poll(now))
+                    else:
+                        auto = capture.poll(now)
                 if auto:
-                    send(auto, 'AUTO')
+                    if not send(auto, 'AUTO') and gpu:
+                        gpu.cancel('tx_error')
+                        capture.stopped = True
                 # Poll interactive command drop-file
                 elif can_send and cmd_file.exists():
                     try:
@@ -197,6 +213,8 @@ def capture_serial(port: str, log_path: Path, stop_flag: list[bool], send_cmd: s
                 ok = k32.ReadFile(h, buf, len(buf), ctypes.byref(read_n), None)
                 read_once = True
                 if not ok:
+                    if gpu:
+                        gpu.cancel('disconnected')
                     err = ctypes.get_last_error()
                     info["error"] = f"ReadFile ended err={err}"
                     print(f'USB_RX+{lf.tell()} DISCONNECT: {info["error"]}', file=ef, flush=True)
@@ -211,12 +229,19 @@ def capture_serial(port: str, log_path: Path, stop_flag: list[bool], send_cmd: s
                         kind = event.split(':', 1)[0].split()[1]
                         if events.panicked:
                             info['panic'] = True
+                        now = time.monotonic()
                         if capture:
-                            capture.observe(kind, time.monotonic())
+                            capture.observe(kind, now)
+                        if gpu:
+                            gpu.observe(kind, now)
                         if kind not in ('I2C_MOVE', 'I2C_NO_NEW_COORD', 'HID_FRAME', 'HID_CONTACT', 'HID_READY'):
                             print(event, flush=True)
                 else:
                     time.sleep(0.03)
+            if gpu:
+                if not gpu.finished:
+                    gpu.cancel('monitor_stopped')
+                info['gpu_capture'] = gpu.summary()
     finally:
         k32.CloseHandle(h)
     return info

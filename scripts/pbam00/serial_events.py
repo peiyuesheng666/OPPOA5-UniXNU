@@ -71,6 +71,11 @@ class SerialEvents:
     def classify(self, line):
         if PANIC.search(line):
             return 'PANIC'
+        for prefix, kind in (('[SMEM]', 'GPU_SMEM'),
+                             ('[SMD]', 'GPU_SMD'),
+                             ('[GPU-PWR]', 'GPU_POWER')):
+            if line.startswith(prefix):
+                return kind
         if line.startswith('[TPBUS]'):
             return self.bus_sample(line)
         if line.startswith('[EV]'):
@@ -171,3 +176,72 @@ class TouchCapture:
             self.next_sample = None
             return 'fb'
         return None
+
+
+class GpuCapture:
+    """One-shot metadata queue; never supply, upload, reset or execute GPU work."""
+
+    COMMANDS = (('gpu smem', 'GPU_SMEM'),
+                ('gpu smd', 'GPU_SMD'),
+                ('gpu', 'GPU_POWER'))
+    RESPONSE_TIMEOUT = 8.0
+    WINDOW = 45.0
+    SETTLE = 1.0
+
+    def __init__(self):
+        self.started = None
+        self.sent_at = None
+        self.last_response = None
+        self.index = 0
+        self.attempted = []
+        self.status = 'waiting_native_edge'
+        self.finished = False
+
+    def cancel(self, reason='manual_command'):
+        if not self.finished:
+            self.status = reason
+            self.finished = True
+
+    def _expired(self, now):
+        if self.finished or self.started is None:
+            return self.finished
+        if now - self.started >= self.WINDOW:
+            self.cancel('window_timeout')
+        elif (self.sent_at is not None and self.last_response is None and
+              now - self.sent_at >= self.RESPONSE_TIMEOUT):
+            self.cancel('response_timeout')
+        return self.finished
+
+    def observe(self, kind, now):
+        if kind in ('PANIC', 'PANIC_PARTIAL'):
+            self.cancel('panic')
+        if self._expired(now):
+            return
+        if kind == 'EVENT_LOG_NATIVE_EDGE' and self.started is None:
+            self.started = now
+            self.status = 'active'
+        elif (self.sent_at is not None and
+              kind == self.COMMANDS[self.index][1]):
+            # Only a matching complete line after an attempt counts. Metadata
+            # output is not proof of device ownership or GPU execution.
+            self.last_response = now
+
+    def poll(self, now):
+        if self._expired(now) or self.started is None:
+            return None
+        if self.sent_at is not None:
+            if self.last_response is None or now - self.last_response < self.SETTLE:
+                return None
+            self.index += 1
+            self.sent_at = self.last_response = None
+            if self.index == len(self.COMMANDS):
+                self.cancel('completed')
+                return None
+        command = self.COMMANDS[self.index][0]
+        self.attempted.append(command)
+        self.sent_at = now
+        return command
+
+    def summary(self):
+        return {'attempted': list(self.attempted), 'status': self.status,
+                'finished': self.finished, 'gpu_execution_verified': False}
