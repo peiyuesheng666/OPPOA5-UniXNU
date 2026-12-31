@@ -132,6 +132,30 @@ handshake/ownership failure, each fallible I/O point, and delivery to the real
 `PbamRpmV0Exchange` with stale-ID and matching-ACK boundaries. These tests do
 not establish real remote publication, ownership, electrical or GPU behavior.
 
+## Exact-width mapped-access adapter (not mapped on a phone)
+
+`PbamSmdMappedIo.h` bridges the packet owner to caller-supplied uncached
+logical views. It rejects bad alignment, pointer arithmetic, overlapping views,
+invalid info/FIFO sizes and aliasing caller buffers before access. Byte flags
+use byte loads/stores; state/indices and word-layout flags use single 32-bit
+loads/stores. Word FIFO transfers assemble/disassemble unaligned caller buffers
+without unaligned device accesses. It refuses writes to remote-owned fields,
+invalid signals/indices and access outside an entered local gate with a retained
+exclusive owner identity. Notification is exactly one mask-1 word store, not RMW.
+Ordering is delegated to the real authority's device barriers.
+
+The abstract authority must implement a persistent, reconciled APPS lease and
+the shared local gate. A claim response without retained identity is rejected;
+revocation blocks accesses. Claim issuance must be one-shot across backend
+lifetimes, including a replacement at the same address (ABA); pointer equality
+alone is not enough. Destruction neither clears channel state nor releases
+the lease. Host fake authority tests exercise these obligations, not establish
+real ownership. Numeric virtual-view validation is not physical-page resource,
+RAM-alias, cache-policy or residency validation. No mapping factory, concrete
+hardware authority, IRQ registration, remote reconciliation, automatic caller,
+power vote or GPU execution was added. This adapter must not be wired to the
+existing metadata-only commands or used to bypass their mapping failure gate.
+
 ## Validation boundary
 
 Keep raw host and phone output and register every attempt with `report.py`.
