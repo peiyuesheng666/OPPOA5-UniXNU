@@ -332,3 +332,44 @@ against the real XNU ARM64 headers. Raw evidence is retained in
 Commit `9d5fd7da6d74ef418e66186fe919a252e7f21d1d` is source/object validation
 only: it is not linked, packaged or flashed. The audited v381 candidate bytes
 remain unchanged, with zero phone attempts; GPU execution remains unverified.
+
+
+## All-CPU fail-stop before physical RPM IRQ integration
+
+The current PE adapter now handles dispatch failure before the secondary-CPU
+early return. Only a successfully EOI-completed SGI0 (handled by the existing
+IPI path), a serviced virtual timer and a special no-token acknowledgement
+can return normally. Unknown active sources and dispatch/timer/EOI failures
+terminate through XNU panic on every CPU, with CPU/result/INTID/raw-IAR/timer
+diagnostics. The core remains responsible for its sole EOI attempt; the
+adapter does not retry EOI, reset/mask sources or alter controller policy.
+
+The original adapter fails the new host comparison. The complete production
+adapter/core passes 65,608 ASan/UBSan cases across eight simulated CPU contexts;
+the owned-SPI core still passes 16,408 cases. The real PBAM00 XNU PE translation
+unit also compiles as an ARM64 object. Evidence is retained under the path
+recorded in `out/live/gpu-irq-all-cpu-evidence.path`. These are not real IRQ
+delivery, panic recovery, eight-core stability or GPU execution evidence.
+Commit `c04a0daab6cbe05c1c96fcc9a32484070605c8e8` is not linked or packaged.
+The current adapter still uses the timer/SGI-only entry point: it does not own
+or enable IRQ200.
+
+### Existing CPU-clock alias is a concrete broker integration dependency
+
+The staged production `iokit/Kernel/IOCPU.cpp`, in
+`pbam_smp_boot_thread()`, already calls
+`ml_io_map(0x0b011000, 0x1000)` for the Cluster-1 clock mux and accesses
+offsets `0x50/0x54`. This is the very CPU page containing the RPM notification
+word `0x0b011008/4`, not merely a hypothetical conflicting resource. The
+audited Recovery FDT independently declares the mux at `0x0b011050/8`.
+The core `ml_io_map()` path uses `VM_WIMG_IO`; a future unique
+IOMemoryDescriptor notification map must not ignore that retained alias.
+
+A real shared broker must integrate/adopt this existing CPU-clock mapping and
+preserve the mux operations, rather than treating the four-byte notification
+word as an exclusive page or supplying a newly rounded aperture. The USB
+console's generic `mmio` command can also create a permanent `ml_io_map()`
+alias, so it must share or deny the broker page once that integration exists.
+The current v381 monitor sends no such generic MMIO command. This source
+audit does not establish the live mapping's VA, cache/alias state, IRQ/edge
+ownership or a reconciled channel lease, and it does not authorize a store.
