@@ -11,6 +11,18 @@ _V380 = {
     'extended': 'cc291797da76c1446e20160ab7803faf3afcc4997fbfba3cc91cb76b511900f3',
 }
 
+_V381_FOLDER = 'out/test-logs/gpu-smem-carveout-20261231'
+_V381 = {
+    'boot': '74df58adc02cff06247f438b8fd6d38e802ca3f160913ef7214eeaeee598e80a',
+    'kernel': '8f86a21860977378467b3bb4600bfb80bbb8f840d6e18db003da1c264350df5b',
+    'audit': 'c43431c2729fca39c0f0676eb820646d81cea6da0b835647ce3582eced176570',
+    'extended': '2535c71e18caa2703d2436daded6816d3ad1b6aa4a7ce725e8b257a1de20857a',
+}
+_V381_SMEM = {
+    '_pbam_smem_reserved_pages': (64, '1f644f2792dd93218ce2c51e1e6b44fa4f9627ae3cd37902d15bd70ca2c226f3'),
+    '_pbam_smem_carveout_active': (4, 'df3f619804a92fdb4057192dc43dd748ea778adc52bc498ce80524c014b81119'),
+}
+
 
 class CandidateError(ValueError):
     pass
@@ -36,7 +48,7 @@ def _pinned_json(root, path, digest):
     return value
 
 
-def load_v380_audit(root, image):
+def _load_final_audit(root, image, *, pins, folder_name, audit_name, extended_name):
     """Accept only the already-audited corrected v380, never its failed old image.
 
     This is a LOCAL gate. It grants no attendance, target identity, pstore,
@@ -51,12 +63,12 @@ def load_v380_audit(root, image):
     with image.open('rb') as source:
         for block in iter(lambda: source.read(1024 * 1024), b''):
             digest.update(block)
-    _need(digest.hexdigest() == _V380['boot'], 'Not the corrected audited v380 image')
-    folder = root / _V380_FOLDER
-    audit = _pinned_json(root, folder / 'v380-final-candidate-audit.json', _V380['audit'])
-    extended = _pinned_json(root, folder / 'extended-final-audit-r2.json', _V380['extended'])
-    _need(audit.get('passed') is True and audit.get('boot_sha256') == _V380['boot'] and
-          audit.get('kernel_sha256') == _V380['kernel'] and
+    _need(digest.hexdigest() == pins['boot'], 'Not the pinned corrected audited image')
+    folder = root / folder_name
+    audit = _pinned_json(root, folder / audit_name, pins['audit'])
+    extended = _pinned_json(root, folder / extended_name, pins['extended'])
+    _need(audit.get('passed') is True and audit.get('boot_sha256') == pins['boot'] and
+          audit.get('kernel_sha256') == pins['kernel'] and
           audit.get('resident_spans_verified') == 65 and audit.get('work_fstype') == 'ext4',
           'Final byte/layout audit failed')
     flags = audit.get('flags', {})
@@ -71,7 +83,7 @@ def load_v380_audit(root, image):
           extended.get('ipc_markers_in_final_kernel') == 'PASS' and
           extended.get('protected_source_hashes_verified') == 266 and
           isinstance(adt, dict) and adt.get('passed') is True and
-          adt.get('boot_sha256') == _V380['boot'] and adt.get('phone_tested') is False,
+          adt.get('boot_sha256') == pins['boot'] and adt.get('phone_tested') is False,
           'Extended final hooks/ADT/IPC audit failed')
     hooks = extended.get('hooks', [])
     _need(isinstance(hooks, list) and len(hooks) == 2 and
@@ -82,5 +94,40 @@ def load_v380_audit(root, image):
                'compiled_count_verified')) and h.get('compiled_row_prefix_count') == 1 and
               h.get('compiled_stub_count') == 1 for h in hooks),
           'Compiled enabled-hook audit failed')
-    return audit, str((folder / 'v380-final-candidate-audit.json').relative_to(root)), \
-        str((folder / 'extended-final-audit-r2.json').relative_to(root))
+    return audit, str((folder / audit_name).relative_to(root)), \
+        str((folder / extended_name).relative_to(root))
+
+
+def load_v380_audit(root, image):
+    return _load_final_audit(root, image, pins=_V380, folder_name=_V380_FOLDER,
+                            audit_name='v380-final-candidate-audit.json',
+                            extended_name='extended-final-audit-r2.json')
+
+
+def load_v381_audit(root, image):
+    """Accept only corrected v381; reject the packaged candidate missing SMEM ADT.
+
+    No attendance, physical mapping/RPM authority or GPU execution is granted.
+    The byte audit pins contain no device commands and never rebuild an image.
+    """
+    result = _load_final_audit(root, image, pins=_V381, folder_name=_V381_FOLDER,
+                              audit_name='v381-final-candidate-audit-r3.json',
+                              extended_name='v381-extended-final-audit-r3.json')
+    extended = _pinned_json(Path(root).resolve(), Path(root).resolve() / result[2],
+                            _V381['extended'])
+    _need(extended.get('boot_sha256') == _V381['boot'] and
+          extended.get('kernel_sha256') == _V381['kernel'] and
+          extended.get('watchdog_configuration_preserved') is True and
+          extended.get('controlled_overlays_unchanged_from_v380') == 3 and
+          extended.get('smem_reserved_page_proof_present') is True and
+          extended.get('device_mapping_verified') is False and
+          extended.get('gpu_execution') is False,
+          'GPU candidate SMEM/protection audit failed')
+    proof = extended.get('smem_core_symbols', [])
+    _need(isinstance(proof, list) and len(proof) == 2 and
+          {row.get('symbol') for row in proof if isinstance(row, dict)} == set(_V381_SMEM) and
+          all(isinstance(row, dict) and
+              (row.get('bytes'), row.get('sha256')) == _V381_SMEM.get(row.get('symbol'))
+              for row in proof),
+          'Missing or changed built-in SMEM core proof')
+    return result

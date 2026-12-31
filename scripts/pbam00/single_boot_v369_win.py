@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import usb_serial_monitor_win as usbmon
 from gpu_firmware_upload import load_firmware
 from gpu_boot_session import watch_boot_with_upload
-from phone_candidate import load_v380_audit
+from phone_candidate import load_v380_audit, load_v381_audit
 
 options = sys.argv[3:]
 if not __debug__ or options not in (['--attended'], ['--attended', '--upload-gpu-firmware']):
@@ -23,19 +23,23 @@ firmware_files = load_firmware(R / 'out/adreno-firmware') if install_gpu_firmwar
 image = (R / sys.argv[1]).resolve()
 tag = sys.argv[2]
 assert image.is_relative_to(R / 'out' / 'test-logs') and image.name == 'sec-uefi-boot.img'
-previous = {'v369': 'v368', 'v370': 'v369', 'v371': 'v370', 'v372': 'v371', 'v373': 'v372', 'v374': 'v373', 'v375': 'v373', 'v377': 'v373', 'v378': 'v373', 'v379': 'v378', 'v380': 'v379'}[tag]
+previous = {'v369': 'v368', 'v370': 'v369', 'v371': 'v370', 'v372': 'v371', 'v373': 'v372', 'v374': 'v373', 'v375': 'v373', 'v377': 'v373', 'v378': 'v373', 'v379': 'v378', 'v380': 'v379', 'v381': 'v380'}[tag]
 usb_log = R / 'out' / 'live' / f'{tag}-usb-serial.log'
 assert not any(p.exists() for p in (usb_log, usb_log.with_suffix('.cmd'), usb_log.with_suffix('.events')))
 
 candidate_audit_path = f'{tag}-final-candidate-audit.json'
 extended_candidate_audit_path = None
-if tag == 'v380':
+if tag == 'v381':
+    audit, candidate_audit_path, extended_candidate_audit_path = load_v381_audit(R, image)
+elif tag == 'v380':
     audit, candidate_audit_path, extended_candidate_audit_path = load_v380_audit(R, image)
 else:
     audit = json.loads((E / candidate_audit_path).read_text(encoding='utf-8'))
 assert audit['passed'] and hashlib.sha256(image.read_bytes()).hexdigest() == audit['boot_sha256']
 assert audit['flags']['_pbam_compact_diag_enabled']['value'] == 1
 traced = {
+    'v381': ('74df58adc02cff06247f438b8fd6d38e802ca3f160913ef7214eeaeee598e80a',
+             '8f86a21860977378467b3bb4600bfb80bbb8f840d6e18db003da1c264350df5b'),
     'v380': ('931e783d6fed6ac15c8eb05a19f49182c491ab8c1674b38de372b3f217b0c4a0',
              'a193da5d9a96c1ac7c851a81852100b2b485a057c2d4c1347096d19e3191a98c'),
     'v379': ('d207545ed1e4663f4d03ad77fe75f6e7da1c4bd0fa5b0bf64a1dfb0038bcf1da',
