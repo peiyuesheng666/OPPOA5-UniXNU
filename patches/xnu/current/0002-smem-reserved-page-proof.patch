@@ -1,0 +1,79 @@
+--- a/osfmk/arm64/arm_vm_init.c
++++ b/osfmk/arm64/arm_vm_init.c
+@@ -364,6 +364,10 @@
+ #define PTOV_TABLE_SIZE 8
+ SECURITY_READ_ONLY_LATE(static ptov_table_entry)        ptov_table[PTOV_TABLE_SIZE];
+ SECURITY_READ_ONLY_LATE(static boolean_t)               kva_active = FALSE;
++#if defined(ARM64_BOARD_CONFIG_PBAM00) && !XNU_MONITOR
++/* Set only by the branch that actually excludes the board's reservation. */
++SECURITY_READ_ONLY_LATE(static boolean_t) pbam_smem_carveout_active = FALSE;
++#endif
+ 
+ 
+ vm_map_address_t
+@@ -1604,6 +1608,9 @@
+ 		    0x80000000ULL - args->topOfKernelData, AP_RWNA, ARM64_GRANULE_ALLOW_BLOCK | ARM64_GRANULE_ALLOW_HINT);
+ 		arm_vm_physmap_slide(temp_ptov_table, (0x91600000ULL - gPhysBase + gVirtBase),
+ 		    real_avail_end - 0x91600000ULL, AP_RWNA, ARM64_GRANULE_ALLOW_BLOCK | ARM64_GRANULE_ALLOW_HINT);
++#if defined(ARM64_BOARD_CONFIG_PBAM00)
++		pbam_smem_carveout_active = TRUE;
++#endif
+ 	} else {
+ 		arm_vm_physmap_slide(temp_ptov_table, (args->topOfKernelData - gPhysBase + gVirtBase),
+ 		    real_avail_end - args->topOfKernelData, AP_RWNA, ARM64_GRANULE_ALLOW_BLOCK | ARM64_GRANULE_ALLOW_HINT); // rest of physmem
+@@ -1619,6 +1626,55 @@
+ }
+ 
+ #endif // XNU_MONITOR
++
++/* PBAM_SMEM_RESERVED_PAGES_BEGIN */
++/*
++ * Narrow local mapping proof, not remote allocator/channel ownership.
++ * Called on the sole sleepable SMEM owner before creating an uncached map.
++ * No SMEM access, allocation, page-table changes, IRQ or RPM notification.
++ */
++int
++pbam_smem_reserved_pages(uint64_t start, uint64_t length)
++{
++#if defined(ARM64_BOARD_CONFIG_PBAM00) && !XNU_MONITOR
++	if (!pbam_smem_carveout_active || !length ||
++	    ((start | length) & PAGE_MASK) != 0 ||
++	    start < 0x86300000ULL || start >= 0x86400000ULL ||
++	    length > 0x86400000ULL - start ||
++	    !gPhysBase || !real_phys_size ||
++	    real_phys_size > UINT64_MAX - gPhysBase ||
++	    start < gPhysBase || start - gPhysBase >= real_phys_size ||
++	    length > real_phys_size - (start - gPhysBase)) {
++		return FALSE;
++	}
++	const uint64_t end = start + length;
++	/* Check all entries, including any after an empty slot. */
++	for (size_t i = 0; i < PTOV_TABLE_SIZE; ++i) {
++		const ptov_table_entry *entry = &ptov_table[i];
++		if (entry->len != 0 &&
++		    (entry->len > UINT64_MAX - entry->pa ||
++		    (start < entry->pa + entry->len && entry->pa < end))) {
++			return FALSE;
++		}
++	}
++	/* Inspect each translation granule, including full CPU-page padding.
++	 * Never call phystokv(): its fallback alone is not mapping evidence. */
++	for (uint64_t pa = start; pa < end; pa += ARM_PGBYTES) {
++		const uint64_t delta = pa - gPhysBase;
++		if (pmap_valid_page((ppnum_t)atop(pa)) ||
++		    delta > UINT64_MAX - gVirtBase ||
++		    pmap_find_phys_nofault(kernel_pmap, gVirtBase + delta) != 0) {
++			return FALSE;
++		}
++	}
++	return TRUE;
++#else
++	(void)start;
++	(void)length;
++	return FALSE;
++#endif
++}
++/* PBAM_SMEM_RESERVED_PAGES_END */
+ 
+ void
+ arm_vm_prot_finalize(boot_args * args __unused)

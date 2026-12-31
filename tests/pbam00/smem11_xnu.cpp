@@ -12,15 +12,22 @@ namespace {
 bool irq=true;
 unsigned calls=0, descriptors=0, maps=0, failure=0, barriers=0, unlocks=0;
 unsigned lastOwner=0;
+bool reservedAllowed=false;
+unsigned reservedCalls=0;
 uint32_t *lockWord=nullptr;
 uint8_t *header=nullptr;
 IOSimpleLock *activeGate=nullptr;
 void put(uint8_t *p,size_t off,uint32_t v) { memcpy(p+off,&v,4); }
 void reset(unsigned fail=0) {
  assert(!maps&&!descriptors);
+ reservedAllowed=false;reservedCalls=0;
  failure=fail;calls=barriers=unlocks=0;lastOwner=0;lockWord=nullptr;header=nullptr;
  irq=true;activeGate=nullptr;gPhysBase=0xa0100000;real_phys_size=0x10000000;
 }
+}
+extern "C" int pbam_smem_reserved_pages(uint64_t physical,uint64_t bytes) {
+ assert(irq&&!activeGate);++reservedCalls;
+ return reservedAllowed&&physical>=0x86300000&&bytes<=0x86400000-physical;
 }
 bool ml_set_interrupts_enabled(bool value) { bool before=irq;irq=value;return before; }
 bool IOSimpleLockTryLock(IOSimpleLock *gate) {
@@ -78,6 +85,26 @@ int main() {
  unsigned scenarios=0;
  for(auto mask:{4095u,16383u}) {
   smemTestPageMask=mask;
+  // Real v380 envelope covers SMEM, but only a core-proven full-page
+  // reservation may override that coarse overlap. Denials perform no I/O.
+  for(bool granted:{false,true}) {
+   reset();reservedAllowed=granted;gPhysBase=0x20204000;real_phys_size=0xde000000;
+   IOSimpleLock gate;X x(gate);
+   const auto result=x.create(locks,regions,2);
+   assert(result==(granted?kIOReturnSuccess:kIOReturnNoResources));
+   assert(reservedCalls==1);
+   assert(granted ? calls==2&&maps==2 : !calls&&!maps&&!descriptors);
+   assert(!barriers);x.destroy();++scenarios;
+  }
+  // A reservation cannot grant an SFPB/RAM alias, or unrelated header range.
+  {reset();reservedAllowed=true;gPhysBase=0x1908000;real_phys_size=0xf0000000;
+   IOSimpleLock gate;X x(gate);
+   assert(x.create(locks,regions,2)==kIOReturnNoResources&&!calls&&!reservedCalls);
+   assert(x.createDiagnostic().stage==X::CreateStage::LockRamAlias);++scenarios;}
+  {reset();reservedAllowed=true;gPhysBase=0x20204000;real_phys_size=0xde000000;
+   X::Region other[2]{{0x86500000,0x100000},regions[1]};IOSimpleLock gate;X x(gate);
+   assert(x.create(locks,other,2)==kIOReturnNoResources&&!calls&&!reservedCalls);
+   assert(x.createDiagnostic().stage==X::CreateStage::HeaderRamAlias);++scenarios;}
   for(unsigned fail=1;fail<=14;++fail) {
    reset(fail);IOSimpleLock gate;X x(gate);
    assert(x.createStageName()==std::string("not_attempted"));

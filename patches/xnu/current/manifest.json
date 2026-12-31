@@ -16,6 +16,17 @@
           "current_sha256": "f2a13898bf8c1d90299e1aba43dd0977634378406450c10059083adaa18b5691"
         }
       ]
+    },
+    {
+      "file": "0002-smem-reserved-page-proof.patch",
+      "sha256": "950c47f68c2725efea3b1bae006d79551303d23ba5fb212094a3a7ab92929890",
+      "files": [
+        {
+          "path": "osfmk/arm64/arm_vm_init.c",
+          "base_sha256": "dd6264ae8c937af0058a8b68a1ec1cc65883ab6bc1f0466f9f9550ebfe9b7be4",
+          "current_sha256": "8e34ef342d1c9c2cdea86fd7bab01a71c8bcce388cc44372b07249890457b9b0"
+        }
+      ]
     }
   ]
 }

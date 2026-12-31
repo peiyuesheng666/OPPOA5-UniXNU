@@ -8,6 +8,9 @@
 #include "PbamSmem11Capture.h"
 
 extern "C" unsigned long gPhysBase, real_phys_size;
+// Core checks the active reservation, VM eligibility and existing linear/physmap
+// aliases of each full CPU page. An address declaration alone is not proof.
+extern "C" int pbam_smem_reserved_pages(uint64_t start, uint64_t length);
 
 // Concrete XNU mapping and local serialization for allocator-header capture.
 // create/destroy run on the sole owner's sleepable thread, with no captures
@@ -113,7 +116,7 @@ public:
             return failCreate(CreateStage::InvalidRam, kIOReturnBadArgument);
         if (overlaps(lockPage, diagnostic_.ram))
             return failCreate(CreateStage::LockRamAlias, kIOReturnNoResources);
-        if (overlaps(headerPages, diagnostic_.ram))
+        if (overlaps(headerPages, diagnostic_.ram) && !reservedSmemPages(headerPages))
             return failCreate(CreateStage::HeaderRamAlias, kIOReturnNoResources);
         if (!capture_.bind(lock, regions, count))
             return failCreate(CreateStage::CaptureBind, kIOReturnBadArgument);
@@ -274,7 +277,7 @@ private:
         if (span.region >= regionCount_ || !bytes || (bytes & 3u) || bytes > span.bytes ||
             !pages(span.physical, bytes, page) || !contains(regions_[span.region], page) ||
             !gPhysBase || !real_phys_size || real_phys_size > UINT64_MAX - gPhysBase ||
-            overlaps(page, {gPhysBase, real_phys_size}) ||
+            (overlaps(page, {gPhysBase, real_phys_size}) && !reservedSmemPages(page)) ||
             makeMap(page, true, out.descriptor, out.mapping) != MapResult::Ok) {
             // No repeated mapping attempts after an unexpected mapping failure.
             discoveryMapFaulted_ = true;
@@ -309,6 +312,13 @@ private:
         return out.state <= 6u && out.tail < channel.fifoBytesPerDirection &&
                out.head < channel.fifoBytesPerDirection &&
                (!channel.wordFlags || !((out.tail | out.head) & 3u));
+    }
+    static bool reservedSmemPages(const Region &page) {
+        // Only the board primary reservation can override the coarse envelope.
+        // The SFPB lock, auxiliary bank and arbitrary RAM remain fail-closed.
+        return page.physical >= 0x86300000u && page.physical < 0x86400000u &&
+               page.bytes <= 0x86400000u - page.physical &&
+               pbam_smem_reserved_pages(page.physical, page.bytes);
     }
     static bool overlaps(const Region &a, const Region &b) {
         return a.physical < b.physical + b.bytes && b.physical < a.physical + a.bytes;

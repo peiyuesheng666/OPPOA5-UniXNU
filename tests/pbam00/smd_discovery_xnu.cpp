@@ -17,7 +17,8 @@ bool irq=true;
 IOSimpleLock *active=nullptr;
 unsigned calls=0, descriptors=0, maps=0, outsideBarriers=0;
 unsigned failOrdinal=0, failMode=0, mutate=0;
-bool wordFlags=false;
+bool wordFlags=false,reservedAllowed=false;
+unsigned reservedCalls=0,denyReservedCall=0;
 void put(uint8_t *p,size_t off,uint32_t v) { std::memcpy(p+off,&v,4); }
 void item(unsigned id,unsigned offset,unsigned bytes,unsigned base=0) {
  auto *p=bank+208+16*id;put(p,0,1);put(p,4,offset);put(p,8,bytes);put(p,12,base);
@@ -32,6 +33,7 @@ void reset(bool words=false) {
              assert(!posix_memalign(reinterpret_cast<void **>(&lockBank),16384,0x8000)); }
  std::memset(bank,0,0x100000);std::memset(lockBank,0,0x8000);
  lockWord=reinterpret_cast<uint32_t *>(lockBank+0x3000);
+ reservedAllowed=false;reservedCalls=denyReservedCall=0;
  calls=outsideBarriers=failOrdinal=failMode=mutate=0;irq=true;active=nullptr;
  wordFlags=words;gPhysBase=0xa0100000;real_phys_size=0x10000000;
  put(bank,64+7*4,0xb0000);put(bank,192,1);
@@ -46,6 +48,11 @@ bool empty(const X::Discovery &v) {
  return !v.channel.tableItem&&!v.channel.info.physical&&!v.channel.fifo.physical&&
         !v.channel.cid&&!v.tx.state&&!v.rx.state&&!v.tx.head&&!v.rx.head;
 }
+}
+extern "C" int pbam_smem_reserved_pages(uint64_t physical,uint64_t bytes) {
+ assert(irq&&!active);++reservedCalls;
+ return reservedAllowed&&reservedCalls!=denyReservedCall&&
+        physical>=0x86300000&&bytes<=0x86400000-physical;
 }
 bool ml_set_interrupts_enabled(bool v) {bool old=irq;irq=v;return old;}
 bool IOSimpleLockTryLock(IOSimpleLock *g) {
@@ -106,6 +113,24 @@ int main() {
  const X::Region regions[]={{0x86300000,0x100000},{0x60000,0x8000}};
  for(auto mask:{4095u,16383u}) {
   smemTestPageMask=mask;
+  for(bool denied:{false,true}) {
+   reset();reservedAllowed=true;gPhysBase=0x20204000;real_phys_size=0xde000000;
+   IOSimpleLock gate;X x(gate);
+   std::unique_ptr<X::DiscoveryScratch> scratch(new X::DiscoveryScratch);
+   X::Discovery out;
+   assert(x.create({0x1905000,0x8000,8},regions,2)==kIOReturnSuccess&&reservedCalls==1);
+   if(denied)denyReservedCall=2;
+   const auto rc=x.discoverRpm(*scratch,out);
+   assert(rc==(denied?D::MappingFailed:D::Ok));
+   assert(denied ? empty(out)&&calls==2 : out.channel.cid==4&&calls==5);
+   assert(reservedCalls==(denied?2u:4u));
+   if(denied) {
+    const auto count=calls,checks=reservedCalls;
+    assert(x.discoverRpm(*scratch,out)==D::MappingFailed&&empty(out));
+    assert(calls==count&&reservedCalls==checks);
+   }
+   x.destroy();++scenarios;
+  }
   for(bool words:{false,true}) {
    reset(words);IOSimpleLock gate;X x(gate);
    std::unique_ptr<X::DiscoveryScratch> scratch(new X::DiscoveryScratch);
