@@ -209,3 +209,47 @@ cannot establish remote publication, electrical behavior or hardware ownership.
 No candidate is tested until it is run on the identified, attended PBAM00 under
 the existing pstore/watchdog/security-chain constraints. No image, partition or
 pixel readback verification is permitted.
+
+## Current PE SGI classification fix and shared notification blockers
+
+The current `drivers/pbam00/pexpert/arm/pbam00_irq/xnu_irq_adapter.inc`
+previously checked only `event.intid == 0` after `PbamGicDispatchOne()`. The core
+zeros this diagnostic event before checking GICC control or acquiring IAR.
+Disabled/split-mode or IAR failure therefore has no acquired interrupt token,
+but could enter `cpu_signal_handler()` as if it were SGI0; EOIR failure for a
+real SGI0 also cannot be promoted to a completed dispatch. Require both
+`PBAM_GIC_UNHANDLED` and INTID0. The existing successful-SGI EOI ordering,
+timer service, SMP setup and all controller configuration remain unchanged.
+This does not implement RPM SPI dispatch or cure its unhandled-source policy.
+
+`tests/pbam00/test_xnu_sgi_dispatch.py` compiles the entire current production
+PE adapter/core against array-backed registers. Host-only translation replaces
+11 ARM assembly statements and two Mach-O section names; no C dispatch branch
+is replaced. The old condition fails a no-EOI SGI assertion. The corrected
+condition passes 65,608 cases across eight simulated CPU contexts, all 1024
+INTIDs and eight source-bit combinations, disabled/split controls, special
+acknowledgements, timer callback failure and absent installation/mapping.
+The actual PBAM00 XNU PE translation unit also compiles as an ARM64 object with
+its generated configuration and real headers. Neither test proves hardware
+interrupt delivery, eight-core stability or a phone touch/GPU fix. No new
+kernel link, candidate or phone operation was performed; audited v380 bytes
+and the protected v369 baseline remain unchanged.
+
+The existing Recovery FDT declares only the notification word at
+`0x0b011008/4`. That same word is referenced by SMD, SMP2P, MPM and WCNSS;
+`0x0b011050/8` in its CPU page is a CPU-clock mux resource. The GIC declaration
+covers `0x0b000000/0x1000` and `0x0b002000/0x1000`, not the notification page.
+Thus neither rounding the word nor borrowing GIC mappings proves an exclusive
+notification aperture. A real shared notification/mapping broker must preserve
+other users' resources and independently establish page/cache policy, per-edge
+mask ownership and IRQ routing before approving the factory. Do not enable
+INTID200 with the current timer-only dispatcher.
+
+The fixed OPPO `qcom_smd.c` reference still has SHA256
+`ef432fa081cd10a3fc8281846d3eda8a046128c35b4caa864bef3273a2954d37`:
+its legacy path maps the validated word and requests a rising-edge handler.
+Queries for msm8953/sdm450 DTS and an old binding path at that fixed OPPO commit
+returned HTTP404, not board evidence. In particular the previously saved
+`sfpb-source-tree-latest` tree is a LineageOS Xiaomi tree, not this OPPO commit;
+its DTS filenames must not be substituted as PBAM00 primary-source authority.
+The raw local audit is `out/live/rpm-notification-resource-audit.path`.

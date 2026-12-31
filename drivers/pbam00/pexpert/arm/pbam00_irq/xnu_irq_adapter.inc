@@ -164,7 +164,10 @@ static void pbam_xnu_irq_handler(void *target,void *refcon,void *nub,int source)
  pbam_irq_count++;
  uint32_t c0 = (uint32_t)__builtin_arm_rsr64("CNTV_CTL_EL0");
  enum PbamGicResult res = PbamGicDispatchOne(&ops,&event);
- if (event.intid == 0u) {
+ /* An event cleared to zero on control/IAR failure is not an SGI token.
+  * Only UNHANDLED with INTID0 means the dispatch core acquired an active
+  * SGI0 and successfully completed EOIR. Never signal on an EOI failure. */
+ if (res == PBAM_GIC_UNHANDLED && event.intid == 0u) {
   extern void cpu_signal_handler(void);
   __atomic_add_fetch(&pbam_smp_sgi_recv, 1u, __ATOMIC_RELAXED);
   __atomic_or_fetch(&pbam_smp_sgi_cpu_mask, (1u << (unsigned int)cpu_number()), __ATOMIC_RELAXED);
