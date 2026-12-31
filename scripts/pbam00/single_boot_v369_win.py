@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import usb_serial_monitor_win as usbmon
 from gpu_firmware_upload import load_firmware
 from gpu_boot_session import watch_boot_with_upload
+from phone_candidate import load_v380_audit
 
 options = sys.argv[3:]
 if not __debug__ or options not in (['--attended'], ['--attended', '--upload-gpu-firmware']):
@@ -22,14 +23,21 @@ firmware_files = load_firmware(R / 'out/adreno-firmware') if install_gpu_firmwar
 image = (R / sys.argv[1]).resolve()
 tag = sys.argv[2]
 assert image.is_relative_to(R / 'out' / 'test-logs') and image.name == 'sec-uefi-boot.img'
-previous = {'v369': 'v368', 'v370': 'v369', 'v371': 'v370', 'v372': 'v371', 'v373': 'v372', 'v374': 'v373', 'v375': 'v373', 'v377': 'v373', 'v378': 'v373', 'v379': 'v378'}[tag]
+previous = {'v369': 'v368', 'v370': 'v369', 'v371': 'v370', 'v372': 'v371', 'v373': 'v372', 'v374': 'v373', 'v375': 'v373', 'v377': 'v373', 'v378': 'v373', 'v379': 'v378', 'v380': 'v379'}[tag]
 usb_log = R / 'out' / 'live' / f'{tag}-usb-serial.log'
 assert not any(p.exists() for p in (usb_log, usb_log.with_suffix('.cmd'), usb_log.with_suffix('.events')))
 
-audit = json.loads((E / f'{tag}-final-candidate-audit.json').read_text(encoding='utf-8'))
+candidate_audit_path = f'{tag}-final-candidate-audit.json'
+extended_candidate_audit_path = None
+if tag == 'v380':
+    audit, candidate_audit_path, extended_candidate_audit_path = load_v380_audit(R, image)
+else:
+    audit = json.loads((E / candidate_audit_path).read_text(encoding='utf-8'))
 assert audit['passed'] and hashlib.sha256(image.read_bytes()).hexdigest() == audit['boot_sha256']
 assert audit['flags']['_pbam_compact_diag_enabled']['value'] == 1
 traced = {
+    'v380': ('931e783d6fed6ac15c8eb05a19f49182c491ab8c1674b38de372b3f217b0c4a0',
+             'a193da5d9a96c1ac7c851a81852100b2b485a057c2d4c1347096d19e3191a98c'),
     'v379': ('d207545ed1e4663f4d03ad77fe75f6e7da1c4bd0fa5b0bf64a1dfb0038bcf1da',
              'edf48c57b929a3aaec98ce363f483d5f5babdb777294135284d22e3fb1323b4e'),
     'v378': ('adbe9300a4d95e422c12e18aaa5067d7d555f6f640e1803fab8d9397682f466a',
@@ -164,7 +172,9 @@ try:
     with (D / 'pstore-before' / 'hashes.json').open('r+b') as saved:
         os.fsync(saved.fileno())
     assert hashlib.sha256(image.read_bytes()).hexdigest() == audit['boot_sha256']
-    summary['offline_candidate_identity_audit'] = f'{tag}-final-candidate-audit.json'
+    summary['offline_candidate_identity_audit'] = candidate_audit_path
+    if extended_candidate_audit_path:
+        summary['extended_candidate_audit'] = extended_candidate_audit_path
     summary['baseline_source'] = f'{previous}/summary.json'
     summary['previous_candidate_hash_from_history'] = baseline['image_sha256']
     assert usbmon.find_pbam_com_port(set()) is None, 'unexpected live XNU serial port'
@@ -258,6 +268,7 @@ finally:
     print('OUTCOME=' + outcome, flush=True)
     rel_d = str(D.relative_to(R)).replace('\\', '/')
     purpose = ('普通微码安装ACK+被动COM日志；GPU执行未验收' if install_gpu_firmware else
+               'IPC接收/copyout见证+SMEM创建失败阶段+真实触摸UI响应' if tag == 'v380' else
                'SEC固定联系人槽+最终内嵌SMEM资源+真实触摸UI响应' if tag == 'v379' else
                '共享SMEM/SMD只读发现+真实触摸UI响应' if tag == 'v378' else
                'SEC状态恢复/只读扫描状态+真实触摸UI响应' if tag in ('v375', 'v377') else

@@ -156,6 +156,20 @@ hardware authority, IRQ registration, remote reconciliation, automatic caller,
 power vote or GPU execution was added. This adapter must not be wired to the
 existing metadata-only commands or used to bypass their mapping failure gate.
 
+## Existing v380 hardware-test runner gate
+
+The single-boot Windows runner now selects the already-audited corrected v380,
+uses v379's fresh Recovery baseline, and keeps its existing attendance, exact
+PBAM00 identity, pstore archival, duplicate-candidate and exclusive COM gates.
+`phone_candidate.py` checks the local boot hash and both pinned final audit files,
+including compiled enabled hooks, ADT/IPC evidence and preserved CPU root code.
+It does not rebuild, copy an audit into a new pretend result, or read back a
+partition. The superseded failed v380 image is not admitted. Firmware upload
+remains restricted to the audited v377 protocol. v380 uses the existing real
+SEC trace capture and reports IPC receive/copyout and SMEM mapping-stage purpose;
+none of those counters establish UI consumption. Host runner-gate tests cannot
+establish attendance, actual USB behavior, touch acceptance or device execution.
+
 ## Validation boundary
 
 Keep raw host and phone output and register every attempt with `report.py`.
