@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 IRQ = ROOT / 'drivers/pbam00/pexpert/arm/pbam00_irq'
 
 class XnuSgiDispatchTests(unittest.TestCase):
-    def test_only_successfully_eoid_sgi0_reaches_cpu_signal(self):
+    def test_sgi_order_and_all_cpu_fail_stop(self):
         with tempfile.TemporaryDirectory(prefix='pbam-sgi-', dir=os.environ.get('TMPDIR')) as tmp:
             target = Path(tmp)
             # Preserve all production C branches. Host cannot execute ARM

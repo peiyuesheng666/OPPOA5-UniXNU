@@ -180,6 +180,18 @@ static void pbam_xnu_irq_handler(void *target,void *refcon,void *nub,int source)
   cpu_signal_handler();
   return;
  }
+ /* Every CPU must fail-stop after an unserviced/failed dispatch. The core
+  * has already attempted EOI exactly once for any acquired active token;
+  * do not retry EOI, reset a source, mask the controller or return into an
+  * interrupt storm. Control/IAR failures also cannot become a valid IRQ.
+  * Only the successful SGI0 above, serviced timer and special (no-token)
+  * acknowledgement are admitted by this legacy timer/SGI-only adapter.
+  * This does NOT register/enable RPM IRQ200 or establish source ownership. */
+ if (res != PBAM_GIC_TIMER && res != PBAM_GIC_SPURIOUS) {
+  panic("PBAM00: IRQ dispatch failed cpu=%d result=%u intid=%u iar=0x%08x timer=%d",
+   cpu_number(), (unsigned int)res, (unsigned int)event.intid,
+   (unsigned int)event.raw_iar, event.timer_status);
+ }
  if (cpu_number() != 0) {
   return;
  }
