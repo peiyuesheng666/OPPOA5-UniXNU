@@ -21,7 +21,8 @@ enum PbamGicResult {
  PBAM_GIC_TIMER=0, PBAM_GIC_SPURIOUS, PBAM_GIC_UNHANDLED,
  PBAM_GIC_BAD_ARGUMENT, PBAM_GIC_READ_FAILED, PBAM_GIC_DISABLED,
  PBAM_GIC_SPLIT_EOI_UNSUPPORTED, PBAM_GIC_TIMER_FAILED,
- PBAM_GIC_EOI_FAILED
+ PBAM_GIC_EOI_FAILED,
+ PBAM_GIC_SPI, PBAM_GIC_SPI_FAILED
 };
 /* One IRQ per entry, no polling loop. Out is diagnostic, not an enable token.
  * read32 failure must mean no usable IAR token is available; write failures
@@ -29,5 +30,22 @@ enum PbamGicResult {
  * EOIR: its source has not been quiesced and can reassert immediately.
  * No recursive/concurrent calls on a CPU interface; caller holds IRQ masking.
  */
+/* A retained, immutable registration from the actual IRQ owner, not proof of
+ * ownership itself. Caller must establish routing/resource/lease authority
+ * before enabling the source and retain/quiesce this object across dispatch.
+ * Service runs once, with IRQs masked, BEFORE EOIR: acknowledge/quiesce the
+ * source in bounded nonblocking work. No allocation, RPM round trip, waiting
+ * for locks, source enable, controller reconfiguration or automatic retry.
+ * Null owner preserves the legacy timer/SGI path. An invalid owner rejects
+ * before any IAR read. Unknown interrupts still return UNHANDLED after EOI;
+ * callers must fail-stop, never silently return into an interrupt storm.
+ */
+struct PbamGicSpiOwner {
+ void *context;
+ uint32_t intid;
+ int (*service)(void *); /* Zero means source serviced, not an RPM ACK. */
+};
+enum PbamGicResult PbamGicDispatchOwnedOne(const struct PbamGicOps *,
+ const struct PbamGicSpiOwner *,struct PbamGicEvent *);
 enum PbamGicResult PbamGicDispatchOne(const struct PbamGicOps *,struct PbamGicEvent *);
 #endif
