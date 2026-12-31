@@ -25,6 +25,23 @@ extern "C" int pbam_smem_reserved_pages(uint64_t physical,uint64_t bytes) {
         bytes<=real_phys_size-(physical-gPhysBase);
 }
 
+// Simulated permanent core broker mapping. Only host memory, not a phone VA.
+alignas(4096) static uint8_t notificationPage[4096];
+static bool notificationReady=true;
+static unsigned notificationQueries=0,notificationFailAt=0,notificationMode=0;
+extern "C" int pbam_apcs_shared_mapping(vm_offset_t *address,vm_size_t *bytes) {
+    ++notificationQueries;
+    *address=0;*bytes=0;
+    if(!notificationReady || (notificationFailAt&&notificationQueries>=notificationFailAt))return 0;
+    *address=reinterpret_cast<uintptr_t>(notificationPage);*bytes=4096;
+    if(notificationMode==1)*address=0;
+    if(notificationMode==2)*address+=4;
+    if(notificationMode==3)*bytes=16384;
+    if(notificationMode==4)*address=UINTPTR_MAX&~uintptr_t(4095);
+    if(notificationMode==5)*address+=4096;
+    return 1;
+}
+
 using X=PbamSmdMappedXnu;
 using S=X::Stage;
 using C=X::Channel;
@@ -89,6 +106,8 @@ void reset(unsigned t=0,unsigned m=0) {
     assert(!descriptors&&!maps&&live.empty());ordinal=0;target=t;mode=m;unchanged=true;
     gPhysBase=0xa0100000;real_phys_size=0x10000000;active=nullptr;
     reservedActive=forceReservedAnswer=false;reservedCalls=reservedFailAt=0;
+    notificationReady=true;notificationQueries=notificationFailAt=notificationMode=0;
+    memset(notificationPage,0x5a,sizeof(notificationPage));
 }
 C channel(bool shared=false,bool word=false) {
     C c{};c.tableItem=13;c.slot=21;c.cid=7;c.infoItem=21;c.fifoItem=345;
@@ -97,6 +116,7 @@ C channel(bool shared=false,bool word=false) {
     c.fifoBytesPerDirection=512;c.wordFlags=word;return c;
 }
 uint8_t *physical(uint64_t p) {
+    if(p>=0xb011000&&p<0xb012000)return notificationPage+(p-0xb011000);
     for(auto *m:live)if(p>=m->physical&&p-m->physical<m->bytes)
         return static_cast<uint8_t *>(m->memory)+p-m->physical;
     assert(false);return nullptr;
@@ -141,14 +161,14 @@ void IOMemoryMap::release() {
     free(memory);live.pop_back();--maps;delete this;
 }
 int main() {
-    for(auto mask:{4095u,16383u}) {
+    for(auto mask:{4095u}) {
         smdMappingPageMask=mask;
         for(bool shared:{false,true})for(bool word:{false,true}) {
             reset();Authority a;active=&a;Reader dt;X x(a);auto c=channel(shared,word);
             assert(x.stage()==S::NotAttempted&&x.io()==nullptr);
             assert(x.create(dt,c)==kIOReturnSuccess&&x.stage()==S::Ready);
             assert(x.mapCount()==(shared||mask==16383?2u:3u));
-            assert(maps==x.mapCount()&&descriptors==maps&&a.approvals==1&&!a.claims&&!a.enters);
+            assert(maps==x.mapCount()-1&&descriptors==maps&&a.approvals==1&&!a.claims&&!a.enters);
             auto *io=x.io();assert(io&&io->valid());
             assert(!io->write(PbamSmdMappedIo::Direction::Tx,PbamSmdMappedIo::Field::State,0));
             assert(x.create(dt,c)==kIOReturnBusy&&a.approvals==1);
@@ -207,7 +227,7 @@ int main() {
             assert(x.stage()==S::RamAlias && reservedCalls==1 && !ordinal&&!a.approvals);
             ++scenarios;
         }
-        const unsigned count=mask==4095?3u:2u;
+        const unsigned count=mask==4095?2u:1u;
         for(unsigned t=1;t<=count;++t)for(unsigned m:{1u,2u,3u,4u,5u,6u,8u,9u,10u,11u,12u,13u,14u,15u}) {
             if(m==13&&t==1)continue;
             reset(t,m);Authority a;active=&a;Reader dt;X x(a);
@@ -285,10 +305,43 @@ int main() {
          c.fifo.region=1;c.fifo.offset=0x1000;c.fifo.physical=0x61000;
          assert(x.create(dt,c)==kIOReturnSuccess);x.destroy();++scenarios;}
     }
+    // A 16 KiB notification footprint cannot borrow the core's 4 KiB page.
+    smdMappingPageMask=16383;
+    {reset();Authority a;active=&a;Reader dt;X x(a);
+     assert(x.create(dt,channel())==kIOReturnNoResources&&x.stage()==S::NotificationMapping);
+     assert(!ordinal&&!a.approvals&&!notificationQueries);++scenarios;}
+    smdMappingPageMask=4095;
+    for(unsigned bad=0;bad<5;++bad) {
+     reset();Authority a;active=&a;Reader dt;X x(a);
+     notificationReady=bad!=0;notificationMode=bad;
+     assert(x.create(dt,channel())==kIOReturnNoResources&&x.stage()==S::NotificationMapping);
+     assert(!ordinal&&!a.approvals&&!maps&&!descriptors);++scenarios;
+    }
+    for(unsigned fail=2;fail<=5;++fail) {
+     reset();Authority a;active=&a;Reader dt;X x(a);notificationFailAt=fail;
+     assert(x.create(dt,channel())==kIOReturnNoResources&&x.stage()==S::NotificationMapping);
+     assert(!maps&&!descriptors&&!a.claims&&!a.enters);
+     assert(x.create(dt,channel())==kIOReturnBusy);++scenarios;
+    }
+    {reset();Authority a;active=&a;Reader dt;X x(a);
+     assert(x.create(dt,channel())==kIOReturnSuccess);
+     assert(ordinal==2&&maps==2&&x.mapCount()==3);
+     auto *io=x.io();assert(io);
+     assert(io->tryEnter()&&io->claimReconciled());
+     notificationReady=false;assert(!x.io()&&!io->notify());
+     io->leave();assert(!io->tryEnter());
+     x.destroy();assert(!maps&&!descriptors&&a.issued);
+     for(auto b:notificationPage){assert(b==0x5a);}
+     ++scenarios;}
+    {reset();Authority a;active=&a;Reader dt;X x(a);
+     assert(x.create(dt,channel())==kIOReturnSuccess);
+     auto *io=x.io();assert(io);
+     notificationMode=5;assert(!x.io()&&!io->tryEnter());
+     notificationMode=0;x.destroy();++scenarios;}
     // Valid logical auxiliary spans do not authorize page padding outside it.
     smdMappingPageMask=65535;reset();Authority a;active=&a;Reader dt;X x(a);auto c=channel();
     c.info.region=1;c.info.offset=0;c.info.physical=0x60000;
     assert(x.create(dt,c)==kIOReturnBadArgument&&x.stage()==S::Pages&&!ordinal&&!a.approvals);++scenarios;
     assert(!maps&&!descriptors);
-    printf("PASS SMD physical mapping: %u host-only cases; 4/16KiB coalescing, opt-in ADT/dynamic CID, full-page/RAM/aperture checks, physical/virtual/contiguous/cache faults, persistent permit, zero device accesses during create, revocation and cleanup; fake IOKit/authority, not hardware ownership or GPU execution\n",scenarios);
+    printf("PASS SMD physical mapping: %u host-only cases; 4KiB coalescing/permanent borrowed notification, 16KiB notification rejected, opt-in ADT/dynamic CID, full-page/RAM/aperture checks, physical/virtual/contiguous/cache faults, persistent permit, zero device accesses during create, revocation and cleanup; fake IOKit/authority, not hardware ownership or GPU execution\n",scenarios);
 }

@@ -8,6 +8,7 @@
 
 extern "C" unsigned long gPhysBase, real_phys_size;
 extern "C" int pbam_smem_reserved_pages(uint64_t start, uint64_t length);
+extern "C" int pbam_apcs_shared_mapping(vm_offset_t *address, vm_size_t *bytes);
 
 // Explicit, sleepable owner only. NOT connected to gpu smem/smd or v380.
 // Caller must quiesce its packet owner before destroy; the authority outlives
@@ -37,7 +38,7 @@ public:
     enum class Stage { NotAttempted, Resources, ChannelGeometry, Pages,
                        NotificationAperture, Ram, RamAlias, Authority,
                        Descriptor, Mapping, Geometry, Cache, VirtualAlias,
-                       Adapter, Ready };
+                       Adapter, Ready, NotificationMapping };
     explicit PbamSmdMappedXnu(Authority &authority)
         : authority_(authority), bridge_(*this) {}
     ~PbamSmdMappedXnu() { destroy(); }
@@ -77,6 +78,12 @@ public:
         // snapshot/permit as RAM proof. Auxiliary and notification RAM deny.
         if (!ramSafe(info, ram) || !ramSafe(fifo, ram) || overlaps(notification, ram))
             return fail(Stage::RamAlias, kIOReturnNoResources);
+        // CPU clocks already use this permanent io_map page. Never create a
+        // second IOKit notification alias or round an absent mapping into a
+        // new grant. This query does not map, notify or establish edge ownership.
+        uintptr_t notificationAddress = 0;
+        if (!sharedNotification(notification, notificationAddress))
+            return fail(Stage::NotificationMapping, kIOReturnNoResources);
         // Coalesce shared/adjacent pages within one resource, avoiding two
         // aliases for disjoint allocations that occupy the same CPU page.
         const bool join = channel.info.region == channel.fifo.region &&
@@ -92,6 +99,8 @@ public:
         const size_t fifoSlot = join ? 0u : 1u;
         const size_t notificationSlot = join ? 1u : 2u;
         slots_[notificationSlot].pages = notification;
+        slots_[notificationSlot].address = notificationAddress;
+        notificationSlot_ = notificationSlot;
         mapCount_ = notificationSlot + 1u;
         Region requested[3]{};
         for (size_t i = 0; i < mapCount_; ++i) requested[i] = slots_[i].pages;
@@ -101,7 +110,17 @@ public:
         for (size_t i = 0; i < mapCount_; ++i) {
             failedMap_ = i;
             if (!authority_.mappingPermitHeld(this)) return fail(Stage::Authority, kIOReturnNoResources);
+            if (!notificationLive())
+                return fail(Stage::NotificationMapping, kIOReturnNoResources);
             Slot &slot = slots_[i];
+            if (i == notificationSlot_) {
+                // Borrowed permanent core mapping: never release/unmap it.
+                for (size_t j = 0; j < i; ++j)
+                    if (overlaps({slot.address, slot.pages.bytes},
+                                 {slots_[j].address, slots_[j].pages.bytes}))
+                        return fail(Stage::VirtualAlias, kIOReturnNoResources);
+                continue;
+            }
             // Approval/earlier maps must not let a stale reservation proof
             // authorize the next CPU-page span (including a coalesced span).
             if (!ramSafe(slot.pages, ram))
@@ -129,6 +148,7 @@ public:
                     return fail(Stage::VirtualAlias, kIOReturnNoResources);
         }
         if (!authority_.mappingPermitHeld(this)) return fail(Stage::Authority, kIOReturnNoResources);
+        if (!notificationLive()) return fail(Stage::NotificationMapping, kIOReturnNoResources);
         adapter_ = new PbamSmdMappedIo(bridge_, view(0u, channel.info), view(fifoSlot, channel.fifo),
             {reinterpret_cast<volatile void *>(slots_[notificationSlot].address +
                 (config.notifyPhysical - notification.physical)), 4u},
@@ -138,7 +158,7 @@ public:
         return kIOReturnSuccess;
     }
     PbamSmdMappedIo *io() {
-        return ready_ && authority_.mappingPermitHeld(this) ? adapter_ : nullptr;
+        return ready_ && authority_.mappingPermitHeld(this) && notificationLive() ? adapter_ : nullptr;
     }
     // Retire CPU mappings only, never remote indices/state, notify word, inherited
     // lock, channel lease or mapping permit. A second create remains rejected.
@@ -167,7 +187,7 @@ private:
         void acquire() override { owner_.authority_.acquire(); }
         void release() override { owner_.authority_.release(); }
     private:
-        bool live() const { return owner_.ready_ && owner_.authority_.mappingPermitHeld(&owner_); }
+        bool live() const { return owner_.ready_ && owner_.authority_.mappingPermitHeld(&owner_) && owner_.notificationLive(); }
         PbamSmdMappedXnu &owner_;
     };
     struct Slot { Region pages{}; IOMemoryDescriptor *descriptor = nullptr;
@@ -176,6 +196,26 @@ private:
     PbamSmdMappedIo::View view(size_t slot, const PbamSmem11::Span &span) const {
         return {reinterpret_cast<volatile void *>(slots_[slot].address +
                     (span.physical - slots_[slot].pages.physical)), span.bytes};
+    }
+    static bool sharedNotification(Region pages, uintptr_t &out) {
+        out = 0;
+        // The actual core broker proves only this permanent 4 KiB Device view.
+        // No invented 16 KiB padding or fallback descriptor is accepted.
+        if (PAGE_MASK != 0xfffu || pages.physical != 0x0b011000u ||
+            pages.bytes != 0x1000u) return false;
+        vm_offset_t address = 0;
+        vm_size_t bytes = 0;
+        if (!pbam_apcs_shared_mapping(&address, &bytes) || !address ||
+            (address & PAGE_MASK) || bytes != pages.bytes ||
+            bytes > UINTPTR_MAX - address) return false;
+        out = address;
+        return true;
+    }
+    bool notificationLive() const {
+        if (!mapCount_ || notificationSlot_ >= mapCount_) return false;
+        uintptr_t address = 0;
+        return sharedNotification(slots_[notificationSlot_].pages, address) &&
+               address == slots_[notificationSlot_].address;
     }
     static bool ramSafe(Region page, Region ram) {
         if (!overlaps(page, ram)) return true;
@@ -225,6 +265,6 @@ private:
     Slot slots_[3]{};
     PbamSmdMappedIo *adapter_ = nullptr;
     Stage stage_ = Stage::NotAttempted;
-    size_t failedMap_ = 0, mapCount_ = 0;
+    size_t failedMap_ = 0, mapCount_ = 0, notificationSlot_ = 0;
     bool attempted_ = false, ready_ = false;
 };
