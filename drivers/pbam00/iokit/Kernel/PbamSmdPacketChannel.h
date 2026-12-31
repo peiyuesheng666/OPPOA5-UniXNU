@@ -165,6 +165,13 @@ public:
         if (!validBuffer(output, capacity) || !capacity) return Result::Invalid;
         Result r = pollLocked(nowMs);
         if (r != Result::Ok) return r;
+        // Acknowledge the observed indication before sampling remote head.
+        // Clearing after the copy could erase a NEW publication's fHEAD.
+        // Match the fixed board reference's channel interrupt ordering.
+        // Only our persistent reconciled owner can reach this write; it
+        // neither consumes a partial packet nor proves whole-edge IRQ ACK.
+        if (!io_.write(Direction::Rx, Field::HeadFlag, 0u)) return fault(Result::IoError);
+        io_.release();
         Indices i;
         r = indices(i);
         if (r != Result::Ok) return fault(r);
@@ -189,8 +196,7 @@ public:
         if (blockRead > 1u) return fault(Result::Malformed);
         const uint32_t tail = (i.rxTail + HeaderBytes + payload) & mask;
         io_.release();
-        if (!io_.write(Direction::Rx, Field::HeadFlag, 0u) ||
-            !io_.write(Direction::Rx, Field::Tail, tail) ||
+        if (!io_.write(Direction::Rx, Field::Tail, tail) ||
             !io_.write(Direction::Tx, Field::TailFlag, 1u)) return fault(Result::IoError);
         rxTail_ = tail;
         io_.release();

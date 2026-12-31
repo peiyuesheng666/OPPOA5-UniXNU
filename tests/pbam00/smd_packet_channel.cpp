@@ -20,7 +20,7 @@ struct Fake : C::Io {
     uint32_t size = 64;
     bool words = false, entered = false, busy = false, reconciled = true;
     unsigned calls = 0, failAt = 0, notifications = 0;
-    bool closeOnCopy = false;
+    bool closeOnCopy = false, publishOnCopy = false;
     std::vector<std::string> trace;
     bool step(const std::string &s) {
         assert(entered);
@@ -53,6 +53,11 @@ struct Fake : C::Io {
         if (words) assert(!((offset | n) & 3u));
         if (!step("read-fifo")) return false;
         memcpy(out, rxRing + offset, n);
+        if (publishOnCopy) {
+            publishOnCopy = false;
+            const uint8_t next[4] = {5,6,7,8};
+            queue(next, sizeof(next)); // remote publishes after the head snapshot
+        }
         if (closeOnCopy) rx[unsigned(F::State)] = uint32_t(W::Reset);
         return true;
     }
@@ -223,6 +228,41 @@ static void wrapAndCapacity() {
     expect(c.receive(out,sizeof(out),n,106) == R::Ok && n == 252 && !memcmp(out,payload,n));
 }
 
+// Receiver acknowledges the observed data indication BEFORE head sampling,
+// so a remote publication during copying keeps its new fHEAD indication.
+// This is a packet-owner fake race, not proof of servicing the whole RPM edge.
+static void earlyHeadAcknowledgement() {
+    const uint8_t payload[4] = {1,2,3,4}, next[4] = {5,6,7,8};
+    for (bool word : {false,true}) {
+        Fake f; C c(f); ready(f,c,word);
+        f.queue(payload,4);
+        f.publishOnCopy = true;
+        uint8_t out[16] = {}; size_t n = 0;
+        expect(c.receive(out,sizeof(out),n,105) == R::Ok && n == 4);
+        expect(!memcmp(out,payload,4));
+        expect(f.rx[unsigned(F::Head)] == 48 && f.rx[unsigned(F::Tail)] == 24);
+        expect(f.rx[unsigned(F::HeadFlag)] == 1); // don't erase the NEW event
+        size_t acknowledge = f.trace.size(), head = f.trace.size();
+        for (size_t i = 0; i < f.trace.size(); ++i) {
+            if (f.trace[i] == "wr5" && acknowledge == f.trace.size()) acknowledge = i;
+            if (f.trace[i] == "rr10" && head == f.trace.size()) head = i;
+        }
+        expect(acknowledge < head && f.trace[acknowledge+1] == "release");
+        expect(c.receive(out,sizeof(out),n,106) == R::Ok && n == 4);
+        expect(!memcmp(out,next,4) && f.rx[unsigned(F::HeadFlag)] == 0);
+        expect(f.rx[unsigned(F::Tail)] == 48);
+        // An incomplete header is observed, but no payload/tail is consumed.
+        f.queue(payload,4,word ? 4u : 2u);
+        const uint32_t tail = f.rx[unsigned(F::Tail)];
+        memset(out,0xcc,sizeof(out));
+        const unsigned notifications = f.notifications;
+        expect(c.receive(out,sizeof(out),n,107) == R::NoPacket && n == 0);
+        expect(f.rx[unsigned(F::HeadFlag)] == 0);
+        expect(f.rx[unsigned(F::Tail)] == tail && out[0] == 0xcc);
+        expect(f.notifications == notifications && !f.entered);
+    }
+}
+
 static void partialAndMalformed() {
     uint8_t payload[4] = {1,2,3,4}, out[16];
     for (unsigned published = 0; published < 24; ++published) {
@@ -326,6 +366,7 @@ static void rpmEndToEnd() {
 }
 
 int main() {
+    earlyHeadAcknowledgement();
     layouts(); handshakeFailures(); wrapAndCapacity(); partialAndMalformed();
     allIoFailures(); rpmEndToEnd();
     printf("PASS: %u assertions, %u I/O failure points; SMD layouts/owner/handshake/wrap/partial/ACK boundary (fake I/O, not hardware)\n",checks,injections);
