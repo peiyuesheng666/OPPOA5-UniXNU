@@ -373,3 +373,53 @@ alias, so it must share or deny the broker page once that integration exists.
 The current v381 monitor sends no such generic MMIO command. This source
 audit does not establish the live mapping's VA, cache/alias state, IRQ/edge
 ownership or a reconciled channel lease, and it does not authorize a store.
+
+
+## Shared APCC core map and borrowed SMD notification view
+
+Core patch `0003-apcs-shared-device-map.patch` (commit
+`d9a85672aaa5f5cfb4d26634041ab4bbdd376ec9`) routes all PBAM00
+`io_map()` requests touching `0x0b011000..0x0b012000` through one permanent
+Device mapping. Thus the existing IOCPU Cluster-1 mux and the console's
+`ml_io_map()` path can reuse the same VA without a second allocation.
+The complete CPU-page footprint is checked: crossing, zero/overflowing,
+16 KiB padding, write-combined, non-default-protection and unmappable requests
+are rejected. Other boards and unrelated MMIO retain the original mapping path.
+
+The first caller executes the original core allocation/pmap path, then publishes
+its VA with release/acquire ordering. A concurrent/reentrant caller returns
+unavailable rather than waiting or creating an alias. A failed allocation/VA
+geometry permanently faults the attempt. Ready mappings survive the early-VM
+transition and are not released. `pbam_apcs_shared_mapping()` only inspects
+this core mapper's retained VA/length; it never allocates, accesses registers,
+grants an edge lease or proves absence of firmware, direct-pmap or
+IOMemoryDescriptor aliases.
+
+The SMD factory (commit `36e7a1a0913cef73796285b9c4e3893d383ad1cf`)
+now requires that existing core mapping and **does not create a notification
+descriptor/map**. It retains the real authority's aperture/mapping-permit
+requirements, verifies the borrowed 4 KiB view before approval and through
+mapping/access, and rejects an absent, malformed, changed or revoked broker
+view without falling back to a second alias. Temporary info/FIFO mappings
+remain uniquely uncached and are retired on failure. The borrowed core VA is
+never released/unmapped by the factory. A 16 KiB notification footprint is
+rejected rather than borrowing unproved neighboring pages; the actual PBAM00
+ARM64 configuration uses `ARM_PGSHIFT=12`.
+
+The old core fails the shared-VA comparison; the new complete production
+helper/io_map C passes 10,571 host cases plus non-PBAM behavior checks.
+The old factory fails the absent-broker comparison; the corrected factory
+passes 87 host fake-IOKit cases, with the previous 16 KiB-success cases now
+explicitly inapplicable. Existing mapped-I/O regression passes independently.
+Both the complete core io_map translation unit and the factory compile against
+real XNU ARM64 headers. Fourteen sync-gate tests and the actual staged-core
+patch-plan check pass. Original setup/compile failures and corrected reruns are
+retained under the path in `out/live/gpu-apcs-shared-map-evidence.path`.
+
+These changes are not a running RPM transport or GPU execution proof.
+A real per-edge/IRQ owner, persistent reconciled SMD lease, bounded source
+acknowledgement and physical matching RPM S2 ACK are still required.
+No reset, notify, supply vote, IRQ200 enable, firmware authentication or GPU
+submission is performed by mapping creation. The existing audited v381 image
+is unchanged and has zero phone attempts; a new attended physical test remains
+required. No image/partition/pixel readback is permitted.

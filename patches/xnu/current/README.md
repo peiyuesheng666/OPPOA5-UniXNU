@@ -33,3 +33,16 @@ the queue, or an early receive error, is not counted as dequeued.
 **Neither send attempt nor successful copyout proves UI consumption, identifies
 an IPC payload as a touch event, or establishes visible UI response.** Tests use
 synthetic audit/copyout data; a new attended phone test is still required.
+
+
+## Permanent shared APCC device mapping
+
+`0003-apcs-shared-device-map.patch` changes the full PBAM00 `io_map()`
+path, not the immutable v369 baseline. Requests for the CPU Cluster-1 mux /
+RPM notification 4 KiB page reuse one permanent `VM_WIMG_IO` VA; crossing,
+incompatible and 16 KiB-padding requests fail closed. Querying the retained
+mapping is not notification/IRQ/edge ownership. The SMD factory borrows this
+VA instead of creating a second notification descriptor. See
+`docs/SMD_RPM_TRANSPORT.md` for proof boundaries and hardware gates.
+The core patch alone does not notify RPM, enable IRQ200, vote supplies or
+execute GPU work; host/ARM64 object validation is not a phone test.
