@@ -7,6 +7,7 @@
 #include "PbamSmdMappedIo.h"
 
 extern "C" unsigned long gPhysBase, real_phys_size;
+extern "C" int pbam_smem_reserved_pages(uint64_t start, uint64_t length);
 
 // Explicit, sleepable owner only. NOT connected to gpu smem/smd or v380.
 // Caller must quiesce its packet owner before destroy; the authority outlives
@@ -71,7 +72,10 @@ public:
             return fail(Stage::NotificationAperture, kIOReturnNoResources);
         const Region ram{gPhysBase, real_phys_size};
         if (!valid(ram)) return fail(Stage::Ram, kIOReturnBadArgument);
-        if (overlaps(info, ram) || overlaps(fifo, ram) || overlaps(notification, ram))
+        // The coarse XNU RAM envelope includes the primary SMEM reservation.
+        // Use the same full-page core proof as metadata maps, never a channel
+        // snapshot/permit as RAM proof. Auxiliary and notification RAM deny.
+        if (!ramSafe(info, ram) || !ramSafe(fifo, ram) || overlaps(notification, ram))
             return fail(Stage::RamAlias, kIOReturnNoResources);
         // Coalesce shared/adjacent pages within one resource, avoiding two
         // aliases for disjoint allocations that occupy the same CPU page.
@@ -98,6 +102,10 @@ public:
             failedMap_ = i;
             if (!authority_.mappingPermitHeld(this)) return fail(Stage::Authority, kIOReturnNoResources);
             Slot &slot = slots_[i];
+            // Approval/earlier maps must not let a stale reservation proof
+            // authorize the next CPU-page span (including a coalesced span).
+            if (!ramSafe(slot.pages, ram))
+                return fail(Stage::RamAlias, kIOReturnNoResources);
             slot.descriptor = IOMemoryDescriptor::withPhysicalAddress(
                 slot.pages.physical, slot.pages.bytes, kIODirectionInOut);
             if (!slot.descriptor) return fail(Stage::Descriptor, kIOReturnNoResources);
@@ -168,6 +176,14 @@ private:
     PbamSmdMappedIo::View view(size_t slot, const PbamSmem11::Span &span) const {
         return {reinterpret_cast<volatile void *>(slots_[slot].address +
                     (span.physical - slots_[slot].pages.physical)), span.bytes};
+    }
+    static bool ramSafe(Region page, Region ram) {
+        if (!overlaps(page, ram)) return true;
+        // No proof call outside the board's primary reservation; a true answer
+        // is only local no-VM/no-linear-alias evidence, NOT remote ownership.
+        return page.physical >= 0x86300000u && page.physical < 0x86400000u &&
+               page.bytes <= 0x86400000u - page.physical &&
+               pbam_smem_reserved_pages(page.physical, page.bytes);
     }
     static bool valid(Region r) { return r.physical && r.bytes && r.bytes <= UINT64_MAX - r.physical; }
     static bool contains(Region outer, Region inner) {

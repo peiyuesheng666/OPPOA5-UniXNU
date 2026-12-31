@@ -10,6 +10,21 @@
 #include <vector>
 extern "C" { unsigned long gPhysBase=0xa0100000,real_phys_size=0x10000000; }
 size_t smdMappingPageMask=4095;
+// Synthetic core proof. The real carveout implementation is exercised
+// separately by test_smem_carveout_gate.py; none of this establishes phone RAM.
+static bool reservedActive=false,forceReservedAnswer=false;
+static unsigned reservedCalls=0,reservedFailAt=0;
+extern "C" int pbam_smem_reserved_pages(uint64_t physical,uint64_t bytes) {
+    ++reservedCalls;
+    if(reservedFailAt && reservedCalls>=reservedFailAt)return 0;
+    if(forceReservedAnswer)return 1; // Out-of-primary callers must NEVER ask.
+    return reservedActive && bytes && !((physical|bytes)&smdMappingPageMask) &&
+        physical>=0x86300000 && physical<0x86400000 &&
+        bytes<=0x86400000-physical && physical>=gPhysBase &&
+        physical-gPhysBase<real_phys_size &&
+        bytes<=real_phys_size-(physical-gPhysBase);
+}
+
 using X=PbamSmdMappedXnu;
 using S=X::Stage;
 using C=X::Channel;
@@ -73,6 +88,7 @@ bool inject(unsigned n,unsigned m) {return target==n&&mode==m;}
 void reset(unsigned t=0,unsigned m=0) {
     assert(!descriptors&&!maps&&live.empty());ordinal=0;target=t;mode=m;unchanged=true;
     gPhysBase=0xa0100000;real_phys_size=0x10000000;active=nullptr;
+    reservedActive=forceReservedAnswer=false;reservedCalls=reservedFailAt=0;
 }
 C channel(bool shared=false,bool word=false) {
     C c{};c.tableItem=13;c.slot=21;c.cid=7;c.infoItem=21;c.fifoItem=345;
@@ -139,6 +155,57 @@ int main() {
             x.destroy();assert(!maps&&!descriptors&&x.io()==nullptr&&x.stage()==S::Ready);
             assert(a.permit&&a.factory==&x&&!a.owner&&!a.claims);
             assert(x.create(dt,c)==kIOReturnBusy);++scenarios;
+        }
+        // The actual v380/v381 coarse RAM envelope contains the SMEM
+        // carveout. Only a positive full-CPU-page core proof can admit it.
+        for(bool shared:{false,true})for(bool word:{false,true}) {
+            reset();Authority a;active=&a;Reader dt;X x(a);
+            gPhysBase=0x20204000;real_phys_size=0xde000000;reservedActive=true;
+            assert(x.create(dt,channel(shared,word))==kIOReturnSuccess);
+            assert(x.stage()==S::Ready && a.approvals==1 && reservedCalls>=3);
+            assert(!a.claims&&!a.enters);
+            x.destroy();assert(!maps&&!descriptors);++scenarios;
+        }
+        {reset();Authority a;active=&a;Reader dt;X x(a);
+         gPhysBase=0x20204000;real_phys_size=0xde000000;
+         assert(x.create(dt,channel())==kIOReturnNoResources);
+         assert(x.stage()==S::RamAlias && reservedCalls==1 && !ordinal&&!a.approvals);
+         ++scenarios;}
+        // Recheck after approval and before each primary map: no stale proof.
+        const unsigned primaryMaps=mask==4095?2u:1u;
+        for(unsigned fail=3;fail<=2u+primaryMaps;fail++) {
+            reset();Authority a;active=&a;Reader dt;X x(a);
+            gPhysBase=0x20204000;real_phys_size=0xde000000;
+            reservedActive=true;reservedFailAt=fail;
+            assert(x.create(dt,channel())==kIOReturnNoResources);
+            assert(x.stage()==S::RamAlias && reservedCalls==fail && a.approvals==1);
+            assert(!maps&&!descriptors&&!a.claims&&!a.enters);
+            assert(x.create(dt,channel())==kIOReturnBusy);++scenarios;
+        }
+        // Even a lying proof provider cannot authorize other resource pages.
+        for(unsigned kind=0;kind<2;kind++) {
+            reset();Authority a;active=&a;Reader dt;X x(a);auto c=channel();
+            forceReservedAnswer=true;
+            if(kind==0) {
+                c.tableItem=266;c.infoItem=145;c.fifoItem=209;
+                c.info.region=c.fifo.region=1;
+                c.info.offset=0;c.info.physical=0x60000;
+                c.fifo.offset=0x1000;c.fifo.physical=0x61000;
+                gPhysBase=0x60000;real_phys_size=0x8000;
+            } else {gPhysBase=0xb010000;real_phys_size=0x4000;}
+            assert(x.create(dt,c)==kIOReturnNoResources);
+            assert(x.stage()==S::RamAlias && !reservedCalls && !ordinal&&!a.approvals);
+            ++scenarios;
+        }
+        // A full CPU page, not just the logical item, must fit the proof.
+        for(unsigned edge=0;edge<2;edge++) {
+            reset();Authority a;active=&a;Reader dt;X x(a);auto c=channel();
+            reservedActive=true;
+            const uint64_t page=c.info.physical&~uint64_t(mask);
+            gPhysBase=page+(edge?0u:4u);real_phys_size=mask+(edge?0u:1u);
+            assert(x.create(dt,c)==kIOReturnNoResources);
+            assert(x.stage()==S::RamAlias && reservedCalls==1 && !ordinal&&!a.approvals);
+            ++scenarios;
         }
         const unsigned count=mask==4095?3u:2u;
         for(unsigned t=1;t<=count;++t)for(unsigned m:{1u,2u,3u,4u,5u,6u,8u,9u,10u,11u,12u,13u,14u,15u}) {
