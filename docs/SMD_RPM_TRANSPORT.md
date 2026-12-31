@@ -156,6 +156,37 @@ hardware authority, IRQ registration, remote reconciliation, automatic caller,
 power vote or GPU execution was added. This adapter must not be wired to the
 existing metadata-only commands or used to bypass their mapping failure gate.
 
+## XNU physical mapping factory (not active on a phone)
+
+`PbamSmdMappedXnu.h` now creates retained physical descriptors and unique,
+uncached XNU mappings for the validated dynamic info/FIFO allocations and the
+RPM notification word. It re-reads the explicit opt-in ADT contract, checks CID,
+item identity, logical geometry, entire CPU-page containment and XNU RAM aliases,
+and coalesces shared/adjacent pages within the same SMEM resource. Returned maps
+must have exact length, physical/contiguous coverage, aligned non-overlapping
+virtual ranges and the requested unique/non-read-only/inhibited-cache options.
+Partial failures release maps/descriptors in reverse order; create is one-shot
+and diagnostics remain after teardown. No mapped contents are read or written
+while creating/destroying the factory.
+
+The four-byte notification DT declaration does **not** establish authority over
+its CPU page. The actual notification/IRQ owner must supply an independently
+verified containing aperture and a persistent one-shot permit for all requested
+pages, reject existing incompatible aliases, and validate current allocations.
+A rounded address or host fake cannot satisfy this integration requirement.
+The factory does not release/reissue this permit or a channel lease, even on
+fault/destruction. Its adapter bridge checks the live permit on every operation,
+including through a cached adapter pointer; creation makes no channel claim.
+The owner must quiesce all packet clients before destroying the factory.
+
+Host fake-IOKit tests exercise 4/16 KiB geometry, coalescing, dynamic item formats,
+map/descriptor/physical/virtual/contiguous/cache failures, stale-permit revocation
+and same-address replacement rejection. These are not physical mappings on a
+phone. There is still no concrete hardware authority, verified notification
+aperture, owned IRQ handler, reconciled remote channel or GPU supply/execution
+proof. Existing metadata-only commands and the audited v380 image remain
+unchanged; this factory is not an alternate path around their mapping failure.
+
 ## Existing v380 hardware-test runner gate
 
 The single-boot Windows runner now selects the already-audited corrected v380,
