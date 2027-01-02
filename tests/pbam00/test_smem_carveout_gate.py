@@ -38,6 +38,7 @@ ptov_table_entry ptov_table[PTOV_TABLE_SIZE];
 uint64_t page_mask, granule, gPhysBase, real_phys_size, gVirtBase;
 int pbam_smem_carveout_active, kernel_pmap;
 uint64_t deny_vm, deny_linear;
+ppnum_t deny_linear_pn;
 unsigned valid_calls, linear_calls;
 int pmap_valid_page(ppnum_t pn) {
     ++valid_calls;
@@ -46,15 +47,24 @@ int pmap_valid_page(ppnum_t pn) {
 ppnum_t pmap_find_phys_nofault(int map, uint64_t va) {
     assert(map == kernel_pmap);
     ++linear_calls;
-    /* Even a mapping to a DIFFERENT PA must fail the proof. */
-    return va == deny_linear ? 123u : 0u;
+    if (deny_linear && va == deny_linear)
+        return deny_linear_pn ? deny_linear_pn : 123u;
+    for (size_t i = 0; i < PTOV_TABLE_SIZE; ++i) {
+        if (ptov_table[i].len != 0 &&
+            ptov_table[i].len <= UINT64_MAX - ptov_table[i].va &&
+            ptov_table[i].len <= UINT64_MAX - ptov_table[i].pa &&
+            va >= ptov_table[i].va && va < ptov_table[i].va + ptov_table[i].len) {
+            return (ppnum_t)atop(ptov_table[i].pa + (va - ptov_table[i].va));
+        }
+    }
+    return 0u;
 }
 void reset(void) {
     memset(ptov_table, 0, sizeof(ptov_table));
     pbam_smem_carveout_active = 1;
     gPhysBase = 0x20204000; real_phys_size = 0xde000000;
-    gVirtBase = 0xfffffff000000000ULL;
-    deny_vm = deny_linear = 0; valid_calls = linear_calls = 0;
+    gVirtBase = 0xfffffff007004000ULL;
+    deny_vm = deny_linear = 0; deny_linear_pn = 0; valid_calls = linear_calls = 0;
 }
 '''
 
@@ -100,6 +110,55 @@ int main(void) {
         ptov_table[0].pa = start - 4096; ptov_table[0].len = 4096;
         ptov_table[7].pa = start + bytes; ptov_table[7].len = 4096;
         assert(pbam_smem_reserved_pages(start, bytes)); ++cases;
+        /* Real !ARM_LARGE_MEMORY compact slid physmap (PBAM00 v380/v381):
+         * gVirtBase + (start - gPhysBase) lands inside a disjoint slid ptov
+         * segment mapping >= 0x91600000 (or < 0x80000000), NOT an alias of start. */
+        reset();
+        ptov_table[0].pa = 0x91600000ULL;
+        ptov_table[0].va = gVirtBase + 0x5fe00000ULL;
+        ptov_table[0].len = 0x6cc04000ULL;
+        ptov_table[1].pa = 0x2c000000ULL;
+        ptov_table[1].va = gVirtBase + 0x0be00000ULL;
+        ptov_table[1].len = 0x54000000ULL;
+        assert(pbam_smem_reserved_pages(start, bytes)); ++cases;
+        /* Slid ptov covers unslid_va, but hardware PTE points to SMEM or wrong PA. */
+        for (uint64_t off = 0; off < bytes; off += granule) {
+            reset();
+            ptov_table[0].pa = 0x91600000ULL;
+            ptov_table[0].va = gVirtBase + 0x5fe00000ULL;
+            ptov_table[0].len = 0x6cc04000ULL;
+            deny_linear = gVirtBase + start - gPhysBase + off;
+            deny_linear_pn = (ppnum_t)atop(start + off);
+            assert(!pbam_smem_reserved_pages(start, bytes)); ++cases;
+            reset();
+            ptov_table[0].pa = 0x91600000ULL;
+            ptov_table[0].va = gVirtBase + 0x5fe00000ULL;
+            ptov_table[0].len = 0x6cc04000ULL;
+            deny_linear = gVirtBase + start - gPhysBase + off;
+            deny_linear_pn = 123u;
+            assert(!pbam_smem_reserved_pages(start, bytes)); ++cases;
+        }
+        /* Slid ptov VA maps a PA inside board carveout [0x80000000, 0x91600000). */
+        reset();
+        ptov_table[0].pa = 0x86200000ULL;
+        ptov_table[0].va = gVirtBase + (start - gPhysBase);
+        ptov_table[0].len = bytes;
+        assert(!pbam_smem_reserved_pages(start, bytes)); ++cases;
+        /* Overlapping ptov VA entries at unslid_va must be rejected. */
+        reset();
+        ptov_table[0].pa = 0x91600000ULL;
+        ptov_table[0].va = gVirtBase + 0x5fe00000ULL;
+        ptov_table[0].len = 0x6cc04000ULL;
+        ptov_table[1].pa = 0xa0000000ULL;
+        ptov_table[1].va = gVirtBase + 0x5fe00000ULL;
+        ptov_table[1].len = 0x20000000ULL;
+        assert(!pbam_smem_reserved_pages(start, bytes)); ++cases;
+        /* ptov entry VA + len overflow must be rejected. */
+        reset();
+        ptov_table[2].pa = 0x91600000ULL;
+        ptov_table[2].va = UINT64_MAX - 4095ULL;
+        ptov_table[2].len = 8192ULL;
+        assert(!pbam_smem_reserved_pages(start, bytes) && !valid_calls); ++cases;
         for (uint64_t off = 0; off < bytes; off += granule) {
             reset(); deny_vm = start + off;
             assert(!pbam_smem_reserved_pages(start, bytes)); ++cases;

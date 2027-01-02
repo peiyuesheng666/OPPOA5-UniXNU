@@ -21,11 +21,10 @@
  	} else {
  		arm_vm_physmap_slide(temp_ptov_table, (args->topOfKernelData - gPhysBase + gVirtBase),
  		    real_avail_end - args->topOfKernelData, AP_RWNA, ARM64_GRANULE_ALLOW_BLOCK | ARM64_GRANULE_ALLOW_HINT); // rest of physmem
-@@ -1619,6 +1626,55 @@
- }
+@@ -1620,6 +1627,79 @@
  
  #endif // XNU_MONITOR
-+
+ 
 +/* PBAM_SMEM_RESERVED_PAGES_BEGIN */
 +/*
 + * Narrow local mapping proof, not remote allocator/channel ownership.
@@ -52,18 +51,42 @@
 +		const ptov_table_entry *entry = &ptov_table[i];
 +		if (entry->len != 0 &&
 +		    (entry->len > UINT64_MAX - entry->pa ||
++		    entry->len > UINT64_MAX - entry->va ||
 +		    (start < entry->pa + entry->len && entry->pa < end))) {
 +			return FALSE;
 +		}
 +	}
 +	/* Inspect each translation granule, including full CPU-page padding.
-+	 * Never call phystokv(): its fallback alone is not mapping evidence. */
++	 * Never call phystokv(): its fallback alone is not mapping evidence.
++	 * On !ARM_LARGE_MEMORY compact slid physmap, gVirtBase + delta may lie
++	 * inside a unique disjoint ptov_table segment mapping outside the board
++	 * carveout [0x80000000, 0x91600000); reject any other non-zero PTE. */
 +	for (uint64_t pa = start; pa < end; pa += ARM_PGBYTES) {
 +		const uint64_t delta = pa - gPhysBase;
 +		if (pmap_valid_page((ppnum_t)atop(pa)) ||
-+		    delta > UINT64_MAX - gVirtBase ||
-+		    pmap_find_phys_nofault(kernel_pmap, gVirtBase + delta) != 0) {
++		    delta > UINT64_MAX - gVirtBase) {
 +			return FALSE;
++		}
++		const uint64_t unslid_va = gVirtBase + delta;
++		const ppnum_t mapped_pn = pmap_find_phys_nofault(kernel_pmap, unslid_va);
++		if (mapped_pn != 0) {
++			unsigned matches = 0;
++			int slid_disjoint = FALSE;
++			for (size_t i = 0; i < PTOV_TABLE_SIZE; ++i) {
++				const ptov_table_entry *entry = &ptov_table[i];
++				if (entry->len != 0 &&
++				    unslid_va >= entry->va &&
++				    unslid_va < entry->va + entry->len) {
++					const uint64_t slid_pa = entry->pa + (unslid_va - entry->va);
++					++matches;
++					slid_disjoint =
++					    !(slid_pa >= 0x80000000ULL && slid_pa < 0x91600000ULL) &&
++					    mapped_pn == (ppnum_t)atop(slid_pa);
++				}
++			}
++			if (matches != 1 || !slid_disjoint) {
++				return FALSE;
++			}
 +		}
 +	}
 +	return TRUE;
@@ -74,6 +97,7 @@
 +#endif
 +}
 +/* PBAM_SMEM_RESERVED_PAGES_END */
- 
++
  void
  arm_vm_prot_finalize(boot_args * args __unused)
+ {
