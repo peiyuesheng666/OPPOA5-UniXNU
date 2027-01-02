@@ -203,4 +203,48 @@ class V381RunnerReachabilityTests(unittest.TestCase):
         monitor.find_pbam_com_port.assert_not_called()
         monitor.watch_boot.assert_not_called()
 
+
+class PreviousBaselineGateTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.prev_dir = Path(self.temp.name) / 'v380'
+        (self.prev_dir / 'pstore-after').mkdir(parents=True)
+        payload = b'V380_SLOT0_ARCHIVED_CONTENT'
+        self.slot0_sha = hashlib.sha256(payload).hexdigest()
+        (self.prev_dir / 'pstore-after/dmesg-ramoops-0').write_bytes(payload)
+        self.boot_id = 'ae9d2bd6-de05-4ad7-9fdc-f5554171cb7a'
+        self.baseline = {
+            'serial': 'b658f72c',
+            'post_boot_id': self.boot_id,
+            'pstore_after': {'dmesg-ramoops-0': self.slot0_sha},
+        }
+
+    def test_warm_recovery_requires_matching_live_pstore(self):
+        res = candidate.verify_previous_baseline(
+            self.prev_dir, self.baseline, self.boot_id,
+            {'dmesg-ramoops-0': self.slot0_sha}, 'b658f72c')
+        self.assertEqual(res['mode'], 'same_recovery_boot')
+        with self.assertRaises(candidate.CandidateError):
+            candidate.verify_previous_baseline(
+                self.prev_dir, self.baseline, self.boot_id, {}, 'b658f72c')
+
+    def test_cold_recovery_accepts_empty_volatile_pstore_only_when_archive_verified(self):
+        new_boot = '6841c514-3ff2-42f3-a7ca-09783da0ad18'
+        res = candidate.verify_previous_baseline(
+            self.prev_dir, self.baseline, new_boot, {}, 'b658f72c')
+        self.assertEqual(res['mode'], 'cold_recovery_after_verified_archive')
+        self.assertTrue(res['previous_pstore_archive_verified'])
+        # Refuse if changed boot_id carries an unreviewed live pstore entry.
+        with self.assertRaises(candidate.CandidateError):
+            candidate.verify_previous_baseline(
+                self.prev_dir, self.baseline, new_boot,
+                {'dmesg-ramoops-0': 'unexpected'}, 'b658f72c')
+        # Refuse if host archive is missing or corrupted.
+        (self.prev_dir / 'pstore-after/dmesg-ramoops-0').write_bytes(b'corrupt')
+        with self.assertRaises(candidate.CandidateError):
+            candidate.verify_previous_baseline(
+                self.prev_dir, self.baseline, new_boot, {}, 'b658f72c')
+
+
 if __name__=='__main__':unittest.main()

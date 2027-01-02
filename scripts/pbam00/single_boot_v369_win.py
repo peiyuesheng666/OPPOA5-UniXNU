@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import usb_serial_monitor_win as usbmon
 from gpu_firmware_upload import load_firmware
 from gpu_boot_session import watch_boot_with_upload
-from phone_candidate import load_v380_audit, load_v381_audit
+from phone_candidate import load_v380_audit, load_v381_audit, verify_previous_baseline
 
 options = sys.argv[3:]
 if not __debug__ or options not in (['--attended'], ['--attended', '--upload-gpu-firmware']):
@@ -150,8 +150,8 @@ try:
     baseline = json.loads((E / previous / 'summary.json').read_text(encoding='utf-8'))
     if previous in traced:
         assert baseline['image_sha256'] == traced[previous][0] and 'error' not in baseline
-    assert baseline['serial'] == SERIAL and baseline['post_boot_id'] == old
-    assert before == baseline['pstore_after'] and 'dmesg-ramoops-0' in before
+    summary['previous_baseline_gate'] = verify_previous_baseline(
+        E / previous, baseline, old, before, SERIAL)
     # R6515: cold power loss cleared volatile records. Verify both surviving
     # archives; an absent live slot must never be reported as a live match.
     history = {}
@@ -183,7 +183,8 @@ try:
     summary['previous_candidate_hash_from_history'] = baseline['image_sha256']
     assert usbmon.find_pbam_com_port(set()) is None, 'unexpected live XNU serial port'
     assert identity() == old, 'boot changed during preflight'
-    a('shell', 'rm -f /sys/fs/pstore/dmesg-ramoops-0')
+    if 'dmesg-ramoops-0' in before:
+        a('shell', 'rm -f /sys/fs/pstore/dmesg-ramoops-0')
     print('PRE_BOOT_ID=' + old, flush=True)
     print('IMAGE_SHA256=' + summary['image_sha256'], flush=True)
     with image.open('rb') as src:
@@ -272,6 +273,7 @@ finally:
     print('OUTCOME=' + outcome, flush=True)
     rel_d = str(D.relative_to(R)).replace('\\', '/')
     purpose = ('普通微码安装ACK+被动COM日志；GPU执行未验收' if install_gpu_firmware else
+               '已验证SMEM资源输入+只读SMEM/SMD/GPU元数据采集（GPU执行未验收）' if tag == 'v381' else
                'IPC接收/copyout见证+SMEM创建失败阶段+真实触摸UI响应' if tag == 'v380' else
                'SEC固定联系人槽+最终内嵌SMEM资源+真实触摸UI响应' if tag == 'v379' else
                '共享SMEM/SMD只读发现+真实触摸UI响应' if tag == 'v378' else

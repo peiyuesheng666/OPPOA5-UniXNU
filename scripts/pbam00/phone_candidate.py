@@ -131,3 +131,42 @@ def load_v381_audit(root, image):
               for row in proof),
           'Missing or changed built-in SMEM core proof')
     return result
+
+
+def verify_previous_baseline(previous_dir, baseline, current_boot_id, live_before, serial):
+    """Verify prior candidate pstore archival across warm or cold-power-loss Recovery."""
+    previous_dir = Path(previous_dir).resolve()
+    _need(isinstance(baseline, dict) and baseline.get('serial') == serial and
+          'error' not in baseline, 'Previous baseline summary invalid or failed')
+    prev_after = baseline.get('pstore_after')
+    _need(isinstance(prev_after, dict) and 'dmesg-ramoops-0' in prev_after,
+          'Previous baseline missing archived slot0 record')
+    archive_dir = previous_dir / 'pstore-after'
+    for name, expected_sha in sorted(prev_after.items()):
+        archived = archive_dir / name
+        _need(archived.is_file() and not archived.is_symlink(),
+              'Missing archived previous pstore file: ' + name)
+        raw = archived.read_bytes()
+        _need(raw and hashlib.sha256(raw).hexdigest() == expected_sha,
+              'Archived previous pstore digest mismatch: ' + name)
+    prev_boot_id = baseline.get('post_boot_id')
+    _need(isinstance(prev_boot_id, str) and len(prev_boot_id) == 36,
+          'Previous baseline missing valid post_boot_id')
+    if current_boot_id == prev_boot_id:
+        _need(live_before == prev_after and 'dmesg-ramoops-0' in live_before,
+              'Live pstore drifted within same Recovery boot_id')
+        return {
+            'mode': 'same_recovery_boot',
+            'previous_post_boot_id': prev_boot_id,
+            'previous_pstore_archive_verified': True,
+        }
+    # Cold power loss into Recovery clears volatile DRAM ramoops. Refuse if
+    # an unrecorded boot left any unreviewed pstore entry on a new boot_id.
+    _need(live_before == {},
+          'Unexpected live pstore entries on changed Recovery boot_id; inspect before flash')
+    return {
+        'mode': 'cold_recovery_after_verified_archive',
+        'previous_post_boot_id': prev_boot_id,
+        'current_pre_boot_id': current_boot_id,
+        'previous_pstore_archive_verified': True,
+    }
